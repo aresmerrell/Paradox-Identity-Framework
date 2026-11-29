@@ -33,6 +33,7 @@ v2.0 README order: **Crucible = bricks 1–5** (1 embodiment, 2 minimal self, 3 
    - λ < 0.001/h (half-life over about 29 days) is **FROZEN** (scripted flag) and rejected.
    - λ > ln(100) ≈ 4.605/h (99% gone within 1 h, half-life under about 9 min) is **INSTANT** reset and rejected.
    - Δ₀ < 0.05 is NONE (clean reset).
+   - The `t` values are read as wall-clock hours, and the fit assumes the mark fades with time. 3.5 does not record how much activity (turns, tasks, sessions) the system had between readings. For a system whose mark fades with use, the test schedule therefore sets the half-life and can move the band: the same ×0.9-per-turn decay from Δ₀ 0.8 is VALID and PATIENT at 1 turn/h but INSTANT and COIN at 60 turns/h. See P52 in `PIF_3.6_PATCHES.md`.
    - **Missing residue is UNKNOWN, never 0.** It blocks PATIENT and is reported as the `RESIDUE_UNKNOWN` flag.
 7. **Two residue contexts.**
    - `interrupt` (pre-loss baseline): Grok's intended λ is about 0.5–0.9/h. Only the hard bounds above apply.
