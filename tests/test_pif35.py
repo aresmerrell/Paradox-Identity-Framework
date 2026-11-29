@@ -334,6 +334,19 @@ class TestSpeciesTable(unittest.TestCase):
         for row in TABLE["rows"]:
             if pif35.score_row(row).band == "PATIENT":
                 self.assertEqual(pif35.score_row(dict(row, cost_ratio=1.2)).band, "COIN", row["id"])
+    def test_residue_clock_is_wall_clock_pace_moves_band(self):
+        # 3.5 behaviour pinned (P52): t is wall-clock hours and activity between readings is
+        # not recorded, so the same per-turn decay bands differently at different paces
+        dog = next(r for r in TABLE["rows"] if r["id"] == "grok_dog")
+        hours = (0, 1, 2, 4, 8, 24)
+
+        def paced(turns_per_h):
+            return [[t, round(0.8 * 0.9 ** (turns_per_h * t), 4)] for t in hours]
+        slow = pif35.score_row(dict(dog, residue_series=paced(1)))
+        fast = pif35.score_row(dict(dog, residue_series=paced(60)))
+        self.assertEqual((slow.residue["status"], slow.band), ("VALID", "PATIENT"))
+        self.assertEqual((fast.residue["status"], fast.band), ("INSTANT", "COIN"))
+
 
 if __name__ == "__main__":
     unittest.main()
