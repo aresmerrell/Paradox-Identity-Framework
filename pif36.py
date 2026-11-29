@@ -12,7 +12,7 @@ flags (P7, P8, P24, P25, P27, P30, P31, P32, P33), the time-unit/clock checks
 (P29) and an announced/self-reported probe (P1), which block PATIENT (and the
 quality/unit checks also keep a no-body row out of COIN); and free copy/reset
 (P3), which lowers TS. No 3.5 row trips any of them (tests prove this). Every
-other 3.6 check (P34-P51 included) is a flag only.
+other 3.6 check (P34-P52 included) is a flag only.
 
 Standard library only.
 """
@@ -1529,13 +1529,100 @@ def check_cost_measure(measure, cost_ratio, result, min_result=None) -> Tuple[Li
     return flags, [note]
 
 
+# --- P52: residue that fades with use, not with time (quality flag) --------------
+# The residue fit assumes the mark fades with wall-clock hours. For many systems (an AI
+# whose memory or context is diluted by later turns, an animal kept busy vs. left alone)
+# it fades with activity, and the experimenter sets the activity. Nothing records how
+# much activity happened between readings, so the pace decides the wall-clock half-life:
+# the same per-turn decay (Delta_0 0.8, x0.9 per turn) is PATIENT at 1 turn/h and
+# INSTANT -> COIN at 60 turns/h, and an uneven schedule (1-4 turns in the early gaps,
+# ~1,100 in the last) reads as a slow clean decay that bands PATIENT although, at an even
+# pace over the same span, it is INSTANT -> COIN. Optional row key "residue_activity":
+#   {"unit": str (e.g. "turns"), "counts": [activity between consecutive readings, in time
+#    order, one per gap]}.
+# RESIDUE_PACE_UNEVEN when the activity rate per time unit differs by more than
+# PACE_UNEVEN_RATIO between gaps (or some gaps have none); RESIDUE_PACE_BAND_SENSITIVE when
+# the row, refitted on activity-equivalent time (each reading re-timed by its share of the
+# total activity over the same span), bands differently. Flag only: the band does not change.
+# Rows without the key: untouched.
+RESIDUE_ACTIVITY_KEYS = ("unit", "counts")
+PACE_UNEVEN_RATIO = 2.0
+
+
+def activity_time_series(series, counts):
+    """P52: re-time readings by cumulative activity over the same span (sorted by time)."""
+    pts = sorted((float(t), y) for t, y in series)
+    total = float(sum(counts))
+    t0, span = pts[0][0], pts[-1][0] - pts[0][0]
+    out, cum = [[t0, pts[0][1]]], 0.0
+    for (t, y), c in zip(pts[1:], counts):
+        cum += float(c)
+        out.append([t0 + span * cum / total, y])
+    return out
+
+
+def check_residue_activity(activity, series, result, activity_result=None) -> Tuple[List[str], List[str]]:
+    """P52: return (flags, notes) on how much activity happened between residue readings.
+
+    `activity_result` is the row scored on activity-equivalent time (None when there was
+    no activity or no series)."""
+    if activity is None:
+        return [], []
+    if not isinstance(activity, dict):
+        raise ValueError("residue_activity must be a dict {unit, counts}")
+    for k in activity:
+        if k not in RESIDUE_ACTIVITY_KEYS:
+            raise ValueError(f"residue_activity key must be one of {RESIDUE_ACTIVITY_KEYS}, got {k!r}")
+    unit = activity.get("unit")
+    if not isinstance(unit, str) or not unit.strip():
+        raise ValueError("residue_activity needs a non-empty 'unit' (e.g. 'turns', 'tasks', 'sessions')")
+    counts = activity.get("counts")
+    if not isinstance(counts, list) or not counts:
+        raise ValueError("residue_activity counts must be a non-empty list, one number per gap between readings")
+    for c in counts:
+        if isinstance(c, bool) or not isinstance(c, (int, float)) or not math.isfinite(c) or c < 0:
+            raise ValueError(f"residue_activity counts must be finite numbers >= 0, got {c!r}")
+    if not series:
+        return [], [f"3.6 P52: activity recorded in {unit} but there is no residue series to check it against."]
+    ts = sorted(float(t) for t, _ in series)
+    if len(counts) != len(ts) - 1:
+        raise ValueError(f"residue_activity counts needs {len(ts) - 1} values (one per gap between "
+                         f"{len(ts)} readings), got {len(counts)}")
+    total = float(sum(counts))
+    if total == 0:
+        return [], [f"3.6 P52: no {unit} between readings: the system was idle, so any decay is time-driven."]
+    rates = [c / (b - a) for a, b, c in zip(ts, ts[1:], counts) if b > a]
+    flags: List[str] = []
+    note = f"3.6 P52: {total:g} {unit} between readings (per gap: {', '.join(f'{float(c):g}' for c in counts)})"
+    if rates and (min(rates) == 0 or max(rates) / min(rates) > PACE_UNEVEN_RATIO):
+        flags.append("RESIDUE_PACE_UNEVEN")
+        lo = min(rates)
+        note += (f"; the pace ran from {lo:g} to {max(rates):g} {unit} per time unit"
+                 + (" (some gaps idle)" if lo == 0 else f" (more than {PACE_UNEVEN_RATIO:g}x)")
+                 + ". If the mark fades with use rather than time, the wall-clock half-life reflects the schedule, "
+                   "not the system.")
+    else:
+        note += "; the pace was even across gaps."
+    if activity_result is not None:
+        res = activity_result.residue or {}
+        hl = res.get("half_life_hours")
+        span = ts[-1] - ts[0]
+        per_unit = (f", half-life ~{hl * total / span:.3g} {unit}" if hl is not None and math.isfinite(hl) and span > 0 else "")
+        note += (f" Refitted on activity-equivalent time (same span, readings spaced by their share of the {unit}): "
+                 f"status {res.get('status')}{per_unit}, band {activity_result.band} (this row: {result.band}).")
+        if activity_result.band != result.band:
+            flags.append("RESIDUE_PACE_BAND_SENSITIVE")
+    return flags, [note]
+
+
 def score_row(row: dict) -> PIF36Result:
     """Score one species-table row. Optional 3.6 row keys: residue_probe, free_copy,
     free_reset, bricks_rater_b (20 values), retest_due (ISO date), measured_on (P22),
     residue_noise_floor (P23, P34), trial_log (P28), residue_time_unit / residue_clock (P29),
     residue_control_series (P31), residue_event (P32), interrupt_dose (P41),
     residue_scale (P42), prior_interrupt (P43), residue_transform (P44),
-    continuity_drop (P45), aggregation (P46), self_recognition (P47), interrupt_window (P49), cost_measure (P51). P50 reads the existing
+    continuity_drop (P45), aggregation (P46), self_recognition (P47), interrupt_window (P49), cost_measure (P51),
+    residue_activity (P52). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -1665,6 +1752,18 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(kflags)
     r.flags.extend(kflags)
     r.notes.extend(knotes)
+    act = row.get("residue_activity")
+    act_res = None
+    if isinstance(act, dict) and kw["residue_series"] and isinstance(act.get("counts"), list) \
+            and len(act["counts"]) == len(kw["residue_series"]) - 1 \
+            and all(isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c) and c >= 0
+                    for c in act["counts"]) and sum(act["counts"]) > 0:
+        act_res = score(**dict(kw, residue_series=activity_time_series(kw["residue_series"], act["counts"]),
+                               residue_clock=None, residue_control_series=None, residue_event=None))
+    aflags, anotes = check_residue_activity(act, kw["residue_series"], r, act_res)
+    r.flags_36.extend(aflags)
+    r.flags.extend(aflags)
+    r.notes.extend(anotes)
     return r
 
 

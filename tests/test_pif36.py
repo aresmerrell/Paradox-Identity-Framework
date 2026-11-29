@@ -1748,6 +1748,83 @@ class TestP51CostResourceSelected(unittest.TestCase):
             self.assertFalse({"COST_RESOURCE_SELECTED", "COST_RESOURCE_BAND_SENSITIVE"} & set(f), row["id"])
 
 
+
+class TestP52ResiduePace(unittest.TestCase):
+    """P52: residue that fades with activity is fitted against wall-clock hours (flag only)."""
+
+    T = [0, 1, 2, 4, 8, 24]
+
+    def _row(self, cum=None, counts=None, rid="grok_dog"):
+        row = dict(_by_id(rid))
+        if cum is not None:
+            row["residue_series"] = [[t, round(0.8 * 0.9 ** a, 4)] for t, a in zip(self.T, cum)]
+            counts = [b - a for a, b in zip(cum, cum[1:])] if counts is None else counts
+        if counts is not None:
+            row["residue_activity"] = {"unit": "turns", "counts": counts}
+        return row
+
+    def test_stable_35_band_set_by_pace(self):
+        steady1 = self._row([0, 1, 2, 4, 8, 24])
+        steady60 = self._row([0, 60, 120, 240, 480, 1440])
+        uneven = self._row([0, 1, 2, 4, 8, 1100])
+        self.assertEqual(pif35.score_row(steady1).band, "PATIENT")
+        self.assertEqual(pif35.score_row(steady60).band, "COIN")
+        self.assertEqual(pif35.score_row(steady60).residue["status"], "INSTANT")
+        self.assertEqual(pif35.score_row(uneven).band, "PATIENT")
+
+    def test_uneven_pace_flagged_and_band_sensitive(self):
+        r = pif36.score_row(self._row([0, 1, 2, 4, 8, 1100]))
+        self.assertEqual(r.band, "PATIENT")  # flag only
+        self.assertIn("RESIDUE_PACE_UNEVEN", r.flags_36)
+        self.assertIn("RESIDUE_PACE_BAND_SENSITIVE", r.flags_36)
+        note = [n for n in r.notes if "3.6 P52" in n][0]
+        self.assertIn("status INSTANT", note)
+        self.assertIn("band COIN", note)
+
+    def test_even_pace_not_flagged(self):
+        for cum in ([0, 1, 2, 4, 8, 24], [0, 60, 120, 240, 480, 1440]):
+            r = pif36.score_row(self._row(cum))
+            self.assertFalse({"RESIDUE_PACE_UNEVEN", "RESIDUE_PACE_BAND_SENSITIVE"} & set(r.flags_36), cum)
+            self.assertTrue(any("pace was even" in n for n in r.notes))
+
+    def test_idle_gaps_uneven_but_same_band(self):
+        r = pif36.score_row(self._row(counts=[0, 0, 0, 0, 5], rid="v14_whole_hive"))
+        self.assertIn("RESIDUE_PACE_UNEVEN", r.flags_36)
+        self.assertTrue(any("some gaps idle" in n for n in r.notes))
+
+    def test_all_idle_note_only(self):
+        r = pif36.score_row(self._row(counts=[0, 0, 0, 0, 0]))
+        self.assertFalse({"RESIDUE_PACE_UNEVEN", "RESIDUE_PACE_BAND_SENSITIVE"} & set(r.flags_36))
+        self.assertTrue(any("time-driven" in n for n in r.notes))
+
+    def test_activity_time_series_keeps_span(self):
+        out = pif36.activity_time_series([[0, 0.8], [1, 0.5], [3, 0.2]], [3, 1])
+        self.assertEqual([t for t, _ in out], [0.0, 2.25, 3.0])
+
+    def test_bad_values_rejected(self):
+        for a in ("turns", {"unit": "turns"}, {"unit": " ", "counts": [1] * 5}, {"unit": "t", "counts": [1] * 4},
+                  {"unit": "t", "counts": [1, 1, 1, 1, -1]}, {"unit": "t", "counts": [1, 1, 1, 1, float("nan")]},
+                  {"unit": "t", "counts": [1, 1, 1, 1, True]}, {"unit": "t", "counts": [1] * 5, "x": 1},
+                  {"unit": "t", "counts": []}):
+            with self.assertRaises(ValueError, msg=repr(a)):
+                pif36.score_row(dict(_by_id("grok_dog"), residue_activity=a))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            base = pif36.score_row(row)
+            series = row.get("residue_series")
+            if not series:
+                continue
+            counts = [1] * (len(series) - 2) + [1000]
+            r = pif36.score_row(dict(row, residue_activity={"unit": "turns", "counts": counts}))
+            self.assertEqual((r.band, r.pct_35), (base.band, base.pct_35), row["id"])
+
+    def test_no_table_row_flagged(self):
+        for row in _rows():
+            f = pif36.score_row(row).flags_36
+            self.assertFalse({"RESIDUE_PACE_UNEVEN", "RESIDUE_PACE_BAND_SENSITIVE"} & set(f), row["id"])
+
+
 def _by_id(rid):
     return next(r for r in _rows() if r["id"] == rid)
 
