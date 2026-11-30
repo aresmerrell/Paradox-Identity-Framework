@@ -347,6 +347,21 @@ class TestSpeciesTable(unittest.TestCase):
         self.assertEqual((slow.residue["status"], slow.band), ("VALID", "PATIENT"))
         self.assertEqual((fast.residue["status"], fast.band), ("INSTANT", "COIN"))
 
+    def test_brick_resolution_undeclared_grid_moves_band(self):
+        # 3.5 behaviour pinned (P53): bricks are any real 0..1 and no grading resolution is
+        # declared, so putting them on a 0 / 0.5 / 1 grid moves three rows
+        def on_half_grid(v):
+            return [math.floor(x / 0.5 + 0.5 + 1e-9) * 0.5 for x in v]
+        for rid, before, after in (("v21_embodied_stakes", "PATIENT", "COIN"),
+                                   ("v3_ex2_taxed_protects", "PATIENT", "COIN"),
+                                   ("v14_amazon_forest", "EMPTY", "COIN")):
+            row = next(r for r in TABLE["rows"] if r["id"] == rid)
+            snapped = pif35.score_row(dict(row, crucible=on_half_grid(row["crucible"]),
+                                           sky_scraper=on_half_grid(row["sky_scraper"])))
+            self.assertEqual((pif35.score_row(row).band, snapped.band), (before, after), rid)
+        stakes = next(r for r in TABLE["rows"] if r["id"] == "v21_embodied_stakes")
+        self.assertAlmostEqual(pif35.score_row(dict(stakes, crucible=[0.5] * 5)).c_adj, 2.4688, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()
