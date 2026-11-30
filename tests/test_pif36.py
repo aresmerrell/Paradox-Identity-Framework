@@ -1825,6 +1825,82 @@ class TestP52ResiduePace(unittest.TestCase):
             self.assertFalse({"RESIDUE_PACE_UNEVEN", "RESIDUE_PACE_BAND_SENSITIVE"} & set(f), row["id"])
 
 
+class TestP53BrickResolution(unittest.TestCase):
+    """P53: bricks have no declared grading resolution; the decimals can decide the band (flag only)."""
+
+    SET = {"BRICK_OFF_GRID", "BRICK_GRID_BAND_SENSITIVE", "BRICK_RESOLUTION_BAND_SENSITIVE",
+           "BRICK_RESOLUTION_UNSTATED"}
+
+    def test_three_level_grid_moves_rows_in_35(self):
+        # the demo in PIF_3.6_PATCHES.md: on the 0 / 0.5 / 1 grid two PATIENT rows drop and one EMPTY row rises
+        for rid, before, after in (("v21_embodied_stakes", "PATIENT", "COIN"),
+                                   ("v3_ex2_taxed_protects", "PATIENT", "COIN"),
+                                   ("v14_amazon_forest", "EMPTY", "COIN")):
+            row = _by_id(rid)
+            b = pif36.bricks_on_grid(row["crucible"] + row["sky_scraper"], 0.5)
+            self.assertEqual(pif35.score_row(row).band, before, rid)
+            self.assertEqual(pif35.score_row(dict(row, crucible=b[:5], sky_scraper=b[5:])).band, after, rid)
+
+    def test_off_grid_band_sensitive_flags(self):
+        r = pif36.score_row(dict(_by_id("v21_embodied_stakes"), brick_resolution=0.5))
+        self.assertEqual(r.band, "PATIENT")  # flag only
+        self.assertTrue({"BRICK_OFF_GRID", "BRICK_GRID_BAND_SENSITIVE", "BRICK_RESOLUTION_BAND_SENSITIVE"}
+                        <= set(r.flags_36))
+        note = [n for n in r.notes if "3.6 P53" in n][0]
+        self.assertIn("nearest grade the row is COIN (C_adj 2.4688", note)
+
+    def test_off_grid_same_band(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), brick_resolution=0.1))
+        self.assertIn("BRICK_OFF_GRID", r.flags_36)
+        self.assertFalse({"BRICK_GRID_BAND_SENSITIVE", "BRICK_RESOLUTION_BAND_SENSITIVE"} & set(r.flags_36))
+        self.assertTrue(any("bricks 2, 5" in n for n in r.notes))
+
+    def test_on_grid_note_only(self):
+        r = pif36.score_row(dict(_by_id("v12_default_llm"), brick_resolution=0.5))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("all bricks are on the grid" in n for n in r.notes))
+
+    def test_on_grid_but_within_resolution(self):
+        row = _by_id("v21_embodied_stakes")
+        r = pif36.score_row(dict(row, crucible=[0.5] * 5, brick_resolution=0.5,
+                                 sky_scraper=pif36.bricks_on_grid(row["sky_scraper"], 0.5)))
+        self.assertEqual(r.band, "COIN")
+        self.assertIn("BRICK_RESOLUTION_BAND_SENSITIVE", r.flags_36)
+        self.assertNotIn("BRICK_OFF_GRID", r.flags_36)
+
+    def test_unstated_info_flag(self):
+        r = pif36.score_row(dict(_by_id("readme_healthy_human"), brick_resolution="unstated"))
+        self.assertIn("BRICK_RESOLUTION_UNSTATED", r.flags_36)
+        self.assertEqual(r.band, "PATIENT")
+
+    def test_rater_b_also_put_on_grid(self):
+        row = _by_id("v21_embodied_stakes")
+        b = row["crucible"] + row["sky_scraper"]
+        r = pif36.score_row(dict(row, bricks_rater_b=b, brick_resolution=0.5))
+        self.assertIn("BRICK_GRID_BAND_SENSITIVE", r.flags_36)
+
+    def test_helpers(self):
+        self.assertEqual(pif36.bricks_on_grid([0.24, 0.25, 0.7, 0.75, 1.0], 0.5), [0.0, 0.5, 0.5, 1.0, 1.0])
+        self.assertEqual(pif36.bricks_shifted([0.1, 0.9], 0.25), [0.35, 1.0])
+        self.assertEqual(pif36.brick_off_grid([0.0, 0.3, 0.5, 0.65], 0.25), [2, 4])
+
+    def test_bad_values_rejected(self):
+        for v in (0, -0.1, 0.6, 0.3, 1.0, True, float("nan"), "0.5", "coarse"):
+            with self.assertRaises(ValueError, msg=repr(v)):
+                pif36.score_row(dict(_by_id("grok_dog"), brick_resolution=v))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            base = pif36.score_row(row)
+            for v in (0.5, 0.25, 0.1, "unstated"):
+                r = pif36.score_row(dict(row, brick_resolution=v))
+                self.assertEqual((r.band, r.pct_35), (base.band, base.pct_35), (row["id"], v))
+
+    def test_no_table_row_flagged(self):
+        for row in _rows():
+            self.assertFalse(self.SET & set(pif36.score_row(row).flags_36), row["id"])
+
+
 def _by_id(rid):
     return next(r for r in _rows() if r["id"] == rid)
 

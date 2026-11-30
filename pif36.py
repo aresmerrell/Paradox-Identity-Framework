@@ -1615,6 +1615,86 @@ def check_residue_activity(activity, series, result, activity_result=None) -> Tu
     return flags, [note]
 
 
+# --- P53: bricks have no declared grading resolution (quality flag) ---------------
+# Every brick is "0-1" and 3.5 accepts any real number, but no grading resolution is
+# declared: P2's proposed rubric anchors are 0 / 0.5 / 1, while the species table uses
+# values such as 0.64, 0.6575 and 0.9825 (215 of its 620 brick values have 3 or more
+# decimals). The decimals a rater picks can decide the band: put on the 0 / 0.5 / 1 grid,
+# v21_embodied_stakes and v3_ex2_taxed_protects go PATIENT -> COIN (all-0.7 / all-0.64
+# Crucible -> all-0.5, C_adj 2.4688 < 2.5) and v14_amazon_forest goes EMPTY -> COIN.
+# Optional row key "brick_resolution": a grade step (0 < step <= 0.5, 1/step a whole
+# number, e.g. 0.5, 0.25, 0.1) or "unstated".
+# BRICK_OFF_GRID when bricks are not on the declared grid; BRICK_GRID_BAND_SENSITIVE when
+# the row with every brick put on the nearest grade bands differently;
+# BRICK_RESOLUTION_BAND_SENSITIVE when every brick half a grade lower vs half a grade
+# higher (a uniformly strict vs generous rater at that resolution) band differently.
+# "unstated" -> info flag BRICK_RESOLUTION_UNSTATED. Flag only: the band does not change.
+# Rows without the key: untouched.
+BRICK_RESOLUTION_MAX = 0.5
+
+
+def _check_step(step) -> float:
+    if isinstance(step, bool) or not isinstance(step, (int, float)) or not math.isfinite(step) \
+            or not 0 < step <= BRICK_RESOLUTION_MAX or abs(1.0 / step - round(1.0 / step)) > 1e-6:
+        raise ValueError(f"brick_resolution must be 'unstated' or a grade step 0 < step <= {BRICK_RESOLUTION_MAX} "
+                         f"with 1/step a whole number (e.g. 0.5, 0.25, 0.1), got {step!r}")
+    return float(step)
+
+
+def bricks_on_grid(bricks, step):
+    """P53: each brick put on the nearest grade of a `step` grid (ties round half up)."""
+    return [min(1.0, max(0.0, math.floor(float(b) / step + 0.5 + 1e-9) * step)) for b in bricks]
+
+
+def bricks_shifted(bricks, delta):
+    """P53: every brick moved by `delta`, kept within 0..1."""
+    return [min(1.0, max(0.0, float(b) + delta)) for b in bricks]
+
+
+def brick_off_grid(bricks, step) -> List[int]:
+    """P53: 1-based numbers of the bricks that are not on the `step` grid."""
+    return [i for i, b in enumerate(bricks, 1) if abs(float(b) / step - round(float(b) / step)) > 1e-6]
+
+
+def check_brick_resolution(res, bricks, result, grid_result=None, low_result=None,
+                           high_result=None) -> Tuple[List[str], List[str]]:
+    """P53: return (flags, notes) on the grading resolution of the 20 bricks.
+
+    `grid_result` is the row scored with every brick on the nearest grade (only needed when
+    some brick is off the grid); `low_result` / `high_result` the row with every brick half a
+    grade lower / higher."""
+    if res is None:
+        return [], []
+    if res == "unstated":
+        fine = sum(1 for b in bricks if abs(float(b) * 100 - round(float(b) * 100)) > 1e-6)
+        return ["BRICK_RESOLUTION_UNSTATED"], [
+            f"3.6 P53: no grading resolution is declared for the bricks ({fine} of {len(bricks)} use 3 or more "
+            f"decimals), so it cannot be checked whether the band rests on finer distinctions than the rubric can make."]
+    step = _check_step(res)
+    if low_result is None or high_result is None:
+        raise ValueError("check_brick_resolution needs low_result and high_result for a numeric resolution")
+    flags: List[str] = []
+    off = brick_off_grid(bricks, step)
+    note = f"3.6 P53: bricks graded in steps of {step:g}"
+    if off:
+        if grid_result is None:
+            raise ValueError("check_brick_resolution needs grid_result when bricks are off the grid")
+        flags.append("BRICK_OFF_GRID")
+        note += (f", but {len(off)} of {len(bricks)} are not on that grid (bricks {', '.join(map(str, off[:8]))}"
+                 f"{', ...' if len(off) > 8 else ''}). On the nearest grade the row is {grid_result.band} "
+                 f"(C_adj {grid_result.c_adj:g}, {grid_result.pct_35:.2f}%; here {result.band}, C_adj {result.c_adj:g}).")
+        if grid_result.band != result.band:
+            flags.append("BRICK_GRID_BAND_SENSITIVE")
+    else:
+        note += "; all bricks are on the grid."
+    note += (f" Every brick half a grade lower / higher: {low_result.band} (C_adj {low_result.c_adj:g}) / "
+             f"{high_result.band} (C_adj {high_result.c_adj:g}).")
+    if low_result.band != high_result.band:
+        flags.append("BRICK_RESOLUTION_BAND_SENSITIVE")
+        note += " The band is within the grading resolution: a strict and a generous rater at this step disagree on it."
+    return flags, [note]
+
+
 def score_row(row: dict) -> PIF36Result:
     """Score one species-table row. Optional 3.6 row keys: residue_probe, free_copy,
     free_reset, bricks_rater_b (20 values), retest_due (ISO date), measured_on (P22),
@@ -1622,7 +1702,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_control_series (P31), residue_event (P32), interrupt_dose (P41),
     residue_scale (P42), prior_interrupt (P43), residue_transform (P44),
     continuity_drop (P45), aggregation (P46), self_recognition (P47), interrupt_window (P49), cost_measure (P51),
-    residue_activity (P52). P50 reads the existing
+    residue_activity (P52), brick_resolution (P53). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -1764,6 +1844,22 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(aflags)
     r.flags.extend(aflags)
     r.notes.extend(anotes)
+    bres = row.get("brick_resolution")
+    g_res = lo_res = hi_res = None
+    if bres is not None and bres != "unstated":
+        step = _check_step(bres)
+        rb = kw["bricks_rater_b"]
+
+        def _alt(f):
+            return score(**dict(kw, bricks=f(kw["bricks"]), bricks_rater_b=f(rb) if rb else rb))
+        if brick_off_grid(kw["bricks"], step) or (rb and brick_off_grid(rb, step)):
+            g_res = _alt(lambda b: bricks_on_grid(b, step))
+        lo_res = _alt(lambda b: bricks_shifted(b, -step / 2))
+        hi_res = _alt(lambda b: bricks_shifted(b, step / 2))
+    gflags, gnotes = check_brick_resolution(bres, kw["bricks"], r, g_res, lo_res, hi_res)
+    r.flags_36.extend(gflags)
+    r.flags.extend(gflags)
+    r.notes.extend(gnotes)
     return r
 
 
