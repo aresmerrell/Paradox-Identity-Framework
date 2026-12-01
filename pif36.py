@@ -1695,6 +1695,73 @@ def check_brick_resolution(res, bricks, result, grid_result=None, low_result=Non
     return flags, [note]
 
 
+# ---------------------------------------------------------------------------
+# P54: the 20 bricks are an unlabelled list, and nothing records which numbering
+# it uses. The obsolete v1.x numbering (README v1.1-v1.4, still the order the repo's
+# own scorer.py and v1.x examples use) puts brick 2 = mirror self-recognition and
+# brick 5 = autobiographical memory where v2.0 has minimal self and multi-sensory
+# integration, and has multi-sensory integration and emotional valence at 16 and 17.
+# A v1.x vector given to 3.5 unchanged is scored without error but with a different
+# Crucible: a system strong on mirror and memory but weak on senses and valence
+# (COIN, C_adj 2.2) reads as PATIENT (C_adj 3.5); grok_baby's numbers, read as a
+# v1.x vector and renumbered, go PATIENT -> COIN (C 3.9 -> 2.5, C_adj 2.4).
+# Optional row key "brick_numbering": "v2.0" | "v1.x" | "unstated".
+#   "v1.x"     -> BRICK_NUMBERING_V1; note gives the band after renumbering into v2.0
+#                 order (and BRICK_NUMBERING_BAND_SENSITIVE when it differs).
+#   "unstated" -> info flag BRICK_NUMBERING_UNSTATED; note gives the band if the vector
+#                 were in v1.x numbering (BRICK_NUMBERING_BAND_SENSITIVE when it differs).
+#   "v2.0"     -> nothing. Flag only: the band does not change. Rows without the key: untouched.
+BRICK_NUMBERINGS = ("v2.0", "v1.x", "unstated")
+# V1_TO_V2[i] = v2.0 brick number of v1.x brick i+1 (README v1.4 list vs v2.0 list)
+V1_TO_V2 = (1, 20, 2, 3, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 4, 5, 17, 18, 19)
+
+
+def renumber_v1_to_v2(bricks):
+    """P54: a 20-brick vector in v1.x numbering, returned in v2.0 order."""
+    if len(bricks) != 20:
+        raise ValueError(f"need 20 bricks, got {len(bricks)}")
+    out = [0.0] * 20
+    for i, b in enumerate(bricks):
+        out[V1_TO_V2[i] - 1] = float(b)
+    return out
+
+
+def renumber_v2_to_v1(bricks):
+    """P54: a 20-brick vector in v2.0 order, returned in v1.x numbering."""
+    if len(bricks) != 20:
+        raise ValueError(f"need 20 bricks, got {len(bricks)}")
+    return [float(bricks[V1_TO_V2[i] - 1]) for i in range(20)]
+
+
+def check_brick_numbering(numbering, result, alt_result=None) -> Tuple[List[str], List[str]]:
+    """P54: return (flags, notes) on which numbering the 20 bricks use.
+
+    `alt_result` is the row scored with its bricks read as a v1.x vector and renumbered into
+    v2.0 order (needed for "v1.x" and "unstated")."""
+    if numbering is None or numbering == "v2.0":
+        return [], []
+    if numbering not in BRICK_NUMBERINGS:
+        raise ValueError(f"brick_numbering must be one of {BRICK_NUMBERINGS}, got {numbering!r}")
+    if alt_result is None:
+        raise ValueError("check_brick_numbering needs alt_result for 'v1.x' or 'unstated'")
+    flags: List[str] = []
+    alt = (f"{alt_result.band} (C {alt_result.c:g}, C_adj {alt_result.c_adj:g}, {alt_result.pct_35:.2f}%; "
+           f"as given {result.band}, C {result.c:g}, C_adj {result.c_adj:g})")
+    if numbering == "v1.x":
+        flags.append("BRICK_NUMBERING_V1")
+        note = ("3.6 P54: bricks are declared in the obsolete v1.x numbering but were scored as given, so v1.x "
+                "bricks 2 (mirror) and 5 (autobiographical memory) sit in the Crucible and v1.x 16 (multi-sensory) "
+                f"and 17 (valence) in the Sky-Scraper. Renumbered into v2.0 order the row is {alt}.")
+    else:
+        flags.append("BRICK_NUMBERING_UNSTATED")
+        note = ("3.6 P54: the brick vector does not say which numbering it uses. "
+                f"If it were in the obsolete v1.x numbering, renumbered the row would be {alt}.")
+    if alt_result.band != result.band:
+        flags.append("BRICK_NUMBERING_BAND_SENSITIVE")
+        note += " The band depends on which numbering the vector is in."
+    return flags, [note]
+
+
 def score_row(row: dict) -> PIF36Result:
     """Score one species-table row. Optional 3.6 row keys: residue_probe, free_copy,
     free_reset, bricks_rater_b (20 values), retest_due (ISO date), measured_on (P22),
@@ -1702,7 +1769,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_control_series (P31), residue_event (P32), interrupt_dose (P41),
     residue_scale (P42), prior_interrupt (P43), residue_transform (P44),
     continuity_drop (P45), aggregation (P46), self_recognition (P47), interrupt_window (P49), cost_measure (P51),
-    residue_activity (P52), brick_resolution (P53). P50 reads the existing
+    residue_activity (P52), brick_resolution (P53), brick_numbering (P54). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -1860,6 +1927,16 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(gflags)
     r.flags.extend(gflags)
     r.notes.extend(gnotes)
+    bnum = row.get("brick_numbering")
+    num_res = None
+    if bnum in ("v1.x", "unstated"):
+        rb = kw["bricks_rater_b"]
+        num_res = score(**dict(kw, bricks=renumber_v1_to_v2(kw["bricks"]),
+                               bricks_rater_b=renumber_v1_to_v2(rb) if rb else rb))
+    uflags, unotes = check_brick_numbering(bnum, r, num_res)
+    r.flags_36.extend(uflags)
+    r.flags.extend(uflags)
+    r.notes.extend(unotes)
     return r
 
 

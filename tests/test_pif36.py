@@ -1901,6 +1901,93 @@ class TestP53BrickResolution(unittest.TestCase):
             self.assertFalse(self.SET & set(pif36.score_row(row).flags_36), row["id"])
 
 
+class TestP54BrickNumbering(unittest.TestCase):
+    """P54: the brick vector does not record its numbering; v1.x vs v2.0 can decide the band (flag only)."""
+
+    SET = {"BRICK_NUMBERING_V1", "BRICK_NUMBERING_UNSTATED", "BRICK_NUMBERING_BAND_SENSITIVE"}
+
+    @staticmethod
+    def _demo_row():
+        # weak senses / valence, strong mirror and memory: COIN in v2.0 order
+        v2 = [0.6, 0.6, 0.4, 0.3, 0.3] + [0.9] + [0.7] * 13 + [1.0]
+        return dict(id="p54_demo", crucible=v2[:5], sky_scraper=v2[5:], cost_ratio=2.0,
+                    protects_continuity=True, costable_self=True,
+                    residue_series=pif35.residue_series_from_curve(0.8, 0.1))
+
+    def test_mapping_round_trip(self):
+        self.assertEqual(sorted(pif36.V1_TO_V2), list(range(1, 21)))
+        v = [i / 20 for i in range(20)]
+        self.assertEqual(pif36.renumber_v1_to_v2(pif36.renumber_v2_to_v1(v)), v)
+        v1 = pif36.renumber_v2_to_v1(list(range(1, 21)))
+        # v1.x Crucible positions 1, 3, 4, 16, 17 hold v2.0 bricks 1-5
+        self.assertEqual([v1[i - 1] for i in (1, 3, 4, 16, 17)], [1, 2, 3, 4, 5])
+        self.assertEqual(v1[1], 20)  # v1.x brick 2 = mirror
+        with self.assertRaises(ValueError):
+            pif36.renumber_v1_to_v2([0.5] * 19)
+
+    def test_v1_vector_scored_raw_moves_band_in_35(self):
+        row = self._demo_row()
+        self.assertEqual(pif35.score_row(row).band, "COIN")
+        v1 = pif36.renumber_v2_to_v1(row["crucible"] + row["sky_scraper"])
+        raw = pif35.score_row(dict(row, crucible=v1[:5], sky_scraper=v1[5:]))
+        self.assertEqual((raw.band, raw.c), ("PATIENT", 3.5))
+
+    def test_v1_declared_flags_and_note(self):
+        row = self._demo_row()
+        v1 = pif36.renumber_v2_to_v1(row["crucible"] + row["sky_scraper"])
+        r = pif36.score_row(dict(row, crucible=v1[:5], sky_scraper=v1[5:], brick_numbering="v1.x"))
+        self.assertEqual(r.band, "PATIENT")  # flag only: scored as given
+        self.assertTrue({"BRICK_NUMBERING_V1", "BRICK_NUMBERING_BAND_SENSITIVE"} <= set(r.flags_36))
+        note = [n for n in r.notes if "3.6 P54" in n][0]
+        self.assertIn("Renumbered into v2.0 order the row is COIN (C 2.2", note)
+
+    def test_unstated_grok_baby_band_sensitive(self):
+        r = pif36.score_row(dict(_by_id("grok_baby"), brick_numbering="unstated"))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertTrue({"BRICK_NUMBERING_UNSTATED", "BRICK_NUMBERING_BAND_SENSITIVE"} <= set(r.flags_36))
+        self.assertTrue(any("renumbered the row would be COIN (C 2.5, C_adj 2.4" in n for n in r.notes))
+
+    def test_unstated_same_band_info_only(self):
+        r = pif36.score_row(dict(_by_id("readme_healthy_human"), brick_numbering="unstated"))
+        self.assertIn("BRICK_NUMBERING_UNSTATED", r.flags_36)
+        self.assertNotIn("BRICK_NUMBERING_BAND_SENSITIVE", r.flags_36)
+
+    def test_v20_declared_no_flags(self):
+        r = pif36.score_row(dict(_by_id("grok_baby"), brick_numbering="v2.0"))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertFalse(any("3.6 P54" in n for n in r.notes))
+
+    def test_only_grok_baby_band_sensitive_in_table(self):
+        hits = [row["id"] for row in _rows()
+                if "BRICK_NUMBERING_BAND_SENSITIVE" in pif36.score_row(dict(row, brick_numbering="unstated")).flags_36]
+        self.assertEqual(hits, ["grok_baby"])
+
+    def test_rater_b_renumbered_too(self):
+        row = _by_id("grok_baby")
+        b = row["crucible"] + row["sky_scraper"]
+        r = pif36.score_row(dict(row, bricks_rater_b=b, brick_numbering="unstated"))
+        self.assertIn("BRICK_NUMBERING_BAND_SENSITIVE", r.flags_36)
+
+    def test_bad_values_rejected(self):
+        for v in ("v1", "v2", "1.4", 2, True, ""):
+            with self.assertRaises(ValueError, msg=repr(v)):
+                pif36.score_row(dict(_by_id("grok_dog"), brick_numbering=v))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            base = pif36.score_row(row)
+            for v in BRICK_NUMBERINGS_ALL:
+                r = pif36.score_row(dict(row, brick_numbering=v))
+                self.assertEqual((r.band, r.pct_35), (base.band, base.pct_35), (row["id"], v))
+
+    def test_no_table_row_flagged(self):
+        for row in _rows():
+            self.assertFalse(self.SET & set(pif36.score_row(row).flags_36), row["id"])
+
+
+BRICK_NUMBERINGS_ALL = ("v2.0", "v1.x", "unstated")
+
+
 def _by_id(rid):
     return next(r for r in _rows() if r["id"] == rid)
 
