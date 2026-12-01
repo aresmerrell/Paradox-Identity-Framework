@@ -363,5 +363,29 @@ class TestSpeciesTable(unittest.TestCase):
         self.assertAlmostEqual(pif35.score_row(dict(stakes, crucible=[0.5] * 5)).c_adj, 2.4688, places=4)
 
 
+    def test_brick_numbering_unchecked_moves_band(self):
+        # 3.5 behaviour pinned (P54): bricks are an unlabelled list, so a v1.x-numbered vector
+        # is scored without error; v1.x brick i is v2.0 brick V1_TO_V2[i-1]
+        v1_to_v2 = (1, 20, 2, 3, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 4, 5, 17, 18, 19)
+        self.assertEqual(sorted(v1_to_v2), list(range(1, 21)))
+
+        def renumber(v):  # v1.x vector -> v2.0 order
+            out = [0.0] * 20
+            for i, b in enumerate(v):
+                out[v1_to_v2[i] - 1] = b
+            return out
+        baby = next(r for r in TABLE["rows"] if r["id"] == "grok_baby")
+        w = renumber(baby["crucible"] + baby["sky_scraper"])
+        alt = pif35.score_row(dict(baby, crucible=w[:5], sky_scraper=w[5:]))
+        self.assertEqual(pif35.score_row(baby).band, "PATIENT")
+        self.assertEqual((alt.band, alt.c, alt.c_adj), ("COIN", 2.5, 2.4))
+        v2 = [0.6, 0.6, 0.4, 0.3, 0.3] + [0.9] + [0.7] * 13 + [1.0]
+        v1 = [v2[n - 1] for n in v1_to_v2]
+        self.assertEqual(renumber(v1), v2)
+        kw = dict(cost_ratio=2.0, protects_continuity=True, costable_self=True,
+                  residue_series=pif35.residue_series_from_curve(0.8, 0.1))
+        self.assertEqual(pif35.score(bricks=v2, **kw).band, "COIN")
+        self.assertEqual(pif35.score(bricks=v1, **kw).band, "PATIENT")
+
 if __name__ == "__main__":
     unittest.main()
