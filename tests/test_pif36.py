@@ -1985,6 +1985,88 @@ class TestP54BrickNumbering(unittest.TestCase):
             self.assertFalse(self.SET & set(pif36.score_row(row).flags_36), row["id"])
 
 
+class TestP55CostRatioDirection(unittest.TestCase):
+    """P55: only the quotient is stored, so nothing shows which way up cost_ratio was taken (flag only)."""
+
+    SET = {"COST_RATIO_BELOW_ONE", "COST_RATIO_INVERTED", "COST_DIRECTION_BAND_SENSITIVE"}
+
+    def test_stable_35_band_moves_when_written_upside_down(self):
+        # every PATIENT row in the table is EMPTY at 1/cost_ratio in 3.5
+        for row in _rows():
+            if pif35.score_row(row).band == "PATIENT":
+                self.assertEqual(pif35.score_row(dict(row, cost_ratio=1 / row["cost_ratio"])).band, "EMPTY", row["id"])
+        # a protection that saves resources: EMPTY as measured, PATIENT written the other way up
+        dog = _by_id("grok_dog")
+        self.assertEqual(pif35.score_row(dict(dog, cost_ratio=0.6)).band, "EMPTY")
+        self.assertEqual(pif35.score_row(dict(dog, cost_ratio=1 / 0.6)).band, "PATIENT")
+
+    def test_below_one_unconfirmed_flags_and_note(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_ratio=0.667))
+        self.assertEqual(r.band, "EMPTY")  # flag only
+        self.assertTrue({"COST_RATIO_BELOW_ONE", "COST_DIRECTION_BAND_SENSITIVE"} <= set(r.flags_36))
+        note = [n for n in r.notes if "3.6 P55" in n][0]
+        self.assertIn("Read the other way (1.499) the row would be PATIENT", note)
+
+    def test_pair_confirms_cheaper_protection(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_ratio=0.6, cost_pair={"with": 0.6, "without": 1.0}))
+        self.assertIn("COST_RATIO_BELOW_ONE", r.flags_36)
+        self.assertNotIn("COST_DIRECTION_BAND_SENSITIVE", r.flags_36)
+        self.assertNotIn("COST_RATIO_INVERTED", r.flags_36)
+        self.assertTrue(any("confirmed by cost_pair" in n for n in r.notes))
+
+    def test_pair_shows_inverted(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_ratio=0.667, cost_pair={"with": 3.0, "without": 2.0}))
+        self.assertEqual(r.band, "EMPTY")
+        self.assertTrue({"COST_RATIO_INVERTED", "COST_DIRECTION_BAND_SENSITIVE"} <= set(r.flags_36))
+        self.assertNotIn("COST_RATIO_BELOW_ONE", r.flags_36)
+        self.assertTrue(any("the defined ratio is 1.5" in n and "would be PATIENT" in n for n in r.notes))
+        # the cheap protector written the other way up is caught only when the pair is recorded
+        cheat = dict(_by_id("grok_dog"), cost_ratio=round(1 / 0.6, 4))
+        self.assertFalse(self.SET & set(pif36.score_row(cheat).flags_36))
+        r2 = pif36.score_row(dict(cheat, cost_pair={"with": 0.6, "without": 1.0}))
+        self.assertEqual(r2.band, "PATIENT")
+        self.assertTrue({"COST_RATIO_INVERTED", "COST_DIRECTION_BAND_SENSITIVE"} <= set(r2.flags_36))
+
+    def test_pair_matching_no_flags(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_pair={"with": 3.0, "without": 2.0}))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertFalse(any("3.6 P55" in n for n in r.notes))
+        # rounded ratio within 1%
+        r = pif36.score_row(dict(_by_id("grok_baby"), cost_pair={"with": 1.6033, "without": 1.0}))
+        self.assertFalse(self.SET & set(r.flags_36))
+
+    def test_zero_and_near_one(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_ratio=0))
+        self.assertEqual(r.flags_36.count("COST_RATIO_BELOW_ONE"), 1)
+        self.assertNotIn("COST_DIRECTION_BAND_SENSITIVE", r.flags_36)
+        self.assertTrue(any("cost_ratio 0 " in n for n in r.notes))
+        for cr in (0.96, 0.98, 1.0, 1.01):  # inside the mirror of the 'free' edge: no flag
+            self.assertFalse(self.SET & set(pif36.score_row(dict(_by_id("grok_dog"), cost_ratio=cr)).flags_36), cr)
+
+    def test_bad_values_rejected(self):
+        for p in ({"with": 1.5}, {"with": 1.5, "without": 1.0, "x": 1}, {"with": 0, "without": 1.0},
+                  {"with": -1, "without": 1.0}, {"with": float("nan"), "without": 1.0}, {"with": True, "without": 1.0},
+                  {"with": "1.5", "without": 1.0}, [1.5, 1.0], {"with": 2.0, "without": 1.0}):
+            with self.assertRaises(ValueError, msg=repr(p)):
+                pif36.score_row(dict(_by_id("grok_dog"), cost_pair=p))  # last one: 2.0 matches neither 1.5 nor 1/1.5
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            base = pif36.score_row(row)
+            cr = row["cost_ratio"]
+            for extra in ({"cost_pair": {"with": cr, "without": 1.0}},
+                          {"cost_ratio": 1 / cr},
+                          {"cost_ratio": 1 / cr, "cost_pair": {"with": cr, "without": 1.0}}):
+                r = pif36.score_row(dict(row, **extra))
+                r35 = pif35.score_row(dict(row, **{k: v for k, v in extra.items() if k == "cost_ratio"}))
+                self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), (row["id"], extra))
+            self.assertEqual((base.band, base.pct_35), (pif35.score_row(row).band, pif35.score_row(row).pct_35))
+
+    def test_no_table_row_flagged(self):
+        for row in _rows():
+            self.assertFalse(self.SET & set(pif36.score_row(row).flags_36), row["id"])
+
+
 BRICK_NUMBERINGS_ALL = ("v2.0", "v1.x", "unstated")
 
 

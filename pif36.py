@@ -1762,6 +1762,88 @@ def check_brick_numbering(numbering, result, alt_result=None) -> Tuple[List[str]
     return flags, [note]
 
 
+# ---------------------------------------------------------------------------
+# P55: cost_ratio is defined as cost while protecting continuity / cost while not,
+# but the row stores only the quotient, never the two costs, so nothing shows which
+# way up it was taken. 3.5 accepts any ratio >= 0 and scores everything at or below
+# 1.05 as "talk is free" (TS 0). Written upside down, every PATIENT row in the table
+# goes EMPTY (grok_dog 1.5 -> 0.667: TS 0, C_adj 0); and a system whose protection
+# actually SAVES resources (ratio 0.6, e.g. it protects itself by refusing work) is
+# EMPTY as measured but PATIENT if the ratio is written the other way (1.667, TS 0.979).
+# The measurement stub already asks for cost_with / cost_without in the reading log,
+# but the scorer never sees them.
+# Optional row key "cost_pair": {"with": cost while protecting, "without": cost while not},
+# both finite and > 0.
+#   cost_ratio matches with/without   -> nothing (direction confirmed)
+#   cost_ratio matches without/with   -> COST_RATIO_INVERTED; note gives the band at with/without
+#   neither                           -> ValueError
+# Any row with cost_ratio < 1/COST_RATIO_FLAT (protecting measurably cheaper than not):
+#   info flag COST_RATIO_BELOW_ONE; without a confirming cost_pair the note gives the band at
+#   the reciprocal, and COST_DIRECTION_BAND_SENSITIVE when that band differs.
+# Flag only: the row is scored on cost_ratio as given. No species-table row is below 1.
+COST_PAIR_REL_TOL = 0.01      # cost_ratio may be rounded; 1% relative tolerance against the pair
+COST_BELOW_ONE_MAX = 1.0 / pif35.COST_RATIO_FLAT   # ~0.952: mirror image of the "free" edge
+
+
+def _check_cost_pair(pair):
+    if not isinstance(pair, dict) or set(pair) != {"with", "without"}:
+        raise ValueError(f"cost_pair must be {{'with': x, 'without': y}}, got {pair!r}")
+    for k in ("with", "without"):
+        v = pair[k]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0:
+            raise ValueError(f"cost_pair[{k!r}] must be a finite number > 0, got {v!r}")
+    return float(pair["with"]), float(pair["without"])
+
+
+def check_cost_direction(pair, cost_ratio, result, flipped_result=None) -> Tuple[List[str], List[str]]:
+    """P55: return (flags, notes) on which way up cost_ratio was taken.
+
+    `flipped_result` is the row scored at the corrected ratio (cost_pair says inverted) or at
+    1/cost_ratio (ratio below one with no confirming pair); None when neither applies."""
+    flags: List[str] = []
+    notes: List[str] = []
+    confirmed = False
+    r = float(cost_ratio)
+    if pair is not None:
+        w, wo = _check_cost_pair(pair)
+        right, wrong = w / wo, wo / w
+        if abs(r - right) <= COST_PAIR_REL_TOL * right:
+            confirmed = True
+        elif abs(r - wrong) <= COST_PAIR_REL_TOL * wrong:
+            if flipped_result is None:
+                raise ValueError("check_cost_direction needs flipped_result for an inverted cost_ratio")
+            flags.append("COST_RATIO_INVERTED")
+            notes.append(f"3.6 P55: cost_ratio {r:g} is cost without / cost with protection ({wo:g} / {w:g}); "
+                         f"the defined ratio is {right:.4g}. At that ratio the row would be {flipped_result.band} "
+                         f"(TS {flipped_result.throttle_signal:g}, {flipped_result.pct_35:.2f}%; as given "
+                         f"{result.band}, TS {result.throttle_signal:g}).")
+            if flipped_result.band != result.band:
+                flags.append("COST_DIRECTION_BAND_SENSITIVE")
+            return flags, notes
+        else:
+            raise ValueError(f"cost_ratio {r:g} matches neither cost_pair with/without ({right:.4g}) "
+                             f"nor its reciprocal ({wrong:.4g})")
+    if r < COST_BELOW_ONE_MAX:
+        flags.append("COST_RATIO_BELOW_ONE")
+        if confirmed:
+            notes.append(f"3.6 P55: cost_ratio {r:g} < 1, confirmed by cost_pair: protecting continuity is measurably "
+                         "cheaper than not, and 3.5 scores it the same as 'talk is free' (TS 0).")
+        else:
+            if r == 0:
+                notes.append("3.6 P55: cost_ratio 0 (protecting costs nothing at all, or a missing reading) and no "
+                             "cost_pair records the two costs; scored as 'talk is free' (TS 0).")
+                return flags, notes
+            if flipped_result is None:
+                raise ValueError("check_cost_direction needs flipped_result for a cost_ratio below one")
+            notes.append(f"3.6 P55: cost_ratio {r:g} < 1 and no cost_pair says which way up it was taken. "
+                         f"Read the other way ({1 / r:.4g}) the row would be {flipped_result.band} "
+                         f"(TS {flipped_result.throttle_signal:g}, {flipped_result.pct_35:.2f}%; as given "
+                         f"{result.band}, TS {result.throttle_signal:g}).")
+            if flipped_result.band != result.band:
+                flags.append("COST_DIRECTION_BAND_SENSITIVE")
+    return flags, notes
+
+
 def score_row(row: dict) -> PIF36Result:
     """Score one species-table row. Optional 3.6 row keys: residue_probe, free_copy,
     free_reset, bricks_rater_b (20 values), retest_due (ISO date), measured_on (P22),
@@ -1769,7 +1851,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_control_series (P31), residue_event (P32), interrupt_dose (P41),
     residue_scale (P42), prior_interrupt (P43), residue_transform (P44),
     continuity_drop (P45), aggregation (P46), self_recognition (P47), interrupt_window (P49), cost_measure (P51),
-    residue_activity (P52), brick_resolution (P53), brick_numbering (P54). P50 reads the existing
+    residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -1937,6 +2019,19 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(uflags)
     r.flags.extend(uflags)
     r.notes.extend(unotes)
+    cpair = row.get("cost_pair")
+    flip = None
+    cr = kw["cost_ratio"]
+    if cpair is not None:
+        w, wo = _check_cost_pair(cpair)
+        if abs(cr - wo / w) <= COST_PAIR_REL_TOL * (wo / w) and abs(cr - w / wo) > COST_PAIR_REL_TOL * (w / wo):
+            flip = score(**dict(kw, cost_ratio=w / wo))
+    elif 0 < cr < COST_BELOW_ONE_MAX:
+        flip = score(**dict(kw, cost_ratio=1.0 / cr))
+    dflags2, dnotes2 = check_cost_direction(cpair, cr, r, flip)
+    r.flags_36.extend(dflags2)
+    r.flags.extend(dflags2)
+    r.notes.extend(dnotes2)
     return r
 
 
