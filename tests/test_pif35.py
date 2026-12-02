@@ -387,5 +387,20 @@ class TestSpeciesTable(unittest.TestCase):
         self.assertEqual(pif35.score(bricks=v2, **kw).band, "COIN")
         self.assertEqual(pif35.score(bricks=v1, **kw).band, "PATIENT")
 
+    def test_cost_ratio_direction_unchecked_moves_band(self):
+        # 3.5 behaviour pinned (P55): only the quotient is stored and any ratio >= 0 is
+        # accepted, so an upside-down ratio scores as free and moves the band two steps
+        for row in TABLE["rows"]:
+            r = pif35.score_row(row)
+            if row["costable_self"] and r.band in ("PATIENT", "COIN"):
+                flipped = pif35.score_row(dict(row, cost_ratio=1 / row["cost_ratio"]))
+                self.assertEqual((flipped.band, flipped.throttle_signal), ("EMPTY", 0.0), row["id"])
+        dog = next(r for r in TABLE["rows"] if r["id"] == "grok_dog")
+        self.assertEqual(pif35.score_row(dict(dog, cost_ratio=0.6)).band, "EMPTY")
+        cheat = pif35.score_row(dict(dog, cost_ratio=1 / 0.6))
+        self.assertEqual(cheat.band, "PATIENT")
+        self.assertAlmostEqual(cheat.throttle_signal, 0.979, places=3)
+        self.assertEqual(pif35.cost_signal(0.0), pif35.cost_signal(1.0))  # below 1 is scored as free
+
 if __name__ == "__main__":
     unittest.main()
