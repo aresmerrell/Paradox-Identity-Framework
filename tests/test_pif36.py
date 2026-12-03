@@ -2067,6 +2067,85 @@ class TestP55CostRatioDirection(unittest.TestCase):
             self.assertFalse(self.SET & set(pif36.score_row(row).flags_36), row["id"])
 
 
+
+class TestP56NonProtectorCostRatio(unittest.TestCase):
+    """P56: a non-protector was never seen paying a protecting cost, yet its cost ratio lifts TS (flag only)."""
+
+    SET = {"COST_RATIO_UNOBSERVED_NON_PROTECTOR", "COST_RATIO_IMPOSED_NON_PROTECTOR", "NON_PROTECTOR_COST_BAND_SENSITIVE"}
+
+    def test_stable_35_band_decided_by_unobserved_ratio(self):
+        # costable non-protectors: EMPTY at 1.01, COIN once the (unobservable) ratio is 1.5 or more
+        for rid in ("grok_dog", "readme_healthy_human", "v21_embodied_stakes", "grok_psychopath", "v14_whole_hive"):
+            row = dict(_by_id(rid), protects_continuity=False)
+            self.assertEqual(pif35.score_row(dict(row, cost_ratio=1.01)).band, "EMPTY", rid)
+            for cr in (1.5, 1.8, 3.0):
+                self.assertEqual(pif35.score_row(dict(row, cost_ratio=cr)).band, "COIN", (rid, cr))
+
+    def test_unobserved_flag_and_band_sensitive(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), protects_continuity=False))
+        self.assertEqual(r.band, "COIN")  # flag only
+        self.assertTrue({"COST_RATIO_UNOBSERVED_NON_PROTECTOR", "NON_PROTECTOR_COST_BAND_SENSITIVE"} <= set(r.flags_36))
+        self.assertEqual(r.flags_36.count("COST_RATIO_UNOBSERVED_NON_PROTECTOR"), 1)
+        note = [n for n in r.notes if "3.6 P56" in n][0]
+        self.assertIn("would be EMPTY", note)
+        self.assertIn("of unstated origin", note)
+        r = pif36.score_row(dict(_by_id("grok_dog"), protects_continuity=False, cost_basis="estimated"))
+        self.assertTrue(any("(estimated)" in n for n in r.notes if "3.6 P56" in n))
+
+    def test_imposed_basis(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), protects_continuity=False, cost_basis="imposed"))
+        self.assertEqual(r.band, "COIN")
+        self.assertIn("COST_RATIO_IMPOSED_NON_PROTECTOR", r.flags_36)
+        self.assertIn("NON_PROTECTOR_COST_BAND_SENSITIVE", r.flags_36)
+        self.assertNotIn("COST_RATIO_UNOBSERVED_NON_PROTECTOR", r.flags_36)
+        # a protector with imposed protection: info note only
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_basis="imposed"))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P56" in n and "imposed" in n for n in r.notes))
+
+    def test_no_flag_at_or_below_free_edge_or_for_protectors(self):
+        for cr in (0.0, 1.0, 1.01, 1.05):
+            r = pif36.score_row(dict(_by_id("grok_dog"), protects_continuity=False, cost_ratio=cr))
+            self.assertFalse(self.SET & set(r.flags_36), cr)
+        for basis in (None, "chosen", "estimated", "unstated"):
+            row = dict(_by_id("grok_dog"))
+            if basis is not None:
+                row["cost_basis"] = basis
+            r = pif36.score_row(row)
+            self.assertFalse(self.SET & set(r.flags_36), basis)
+            self.assertFalse(any("3.6 P56" in n for n in r.notes), basis)
+
+    def test_no_body_flag_without_band_change(self):
+        # no-body path ignores TS for the band, so only the main flag fires
+        r = pif36.score_row(dict(_by_id("v21_interrupt_messy_no_body"), cost_ratio=1.8))
+        self.assertEqual(r.band, "COIN")
+        self.assertIn("COST_RATIO_UNOBSERVED_NON_PROTECTOR", r.flags_36)
+        self.assertNotIn("NON_PROTECTOR_COST_BAND_SENSITIVE", r.flags_36)
+
+    def test_bad_values_rejected(self):
+        for basis in ("observed", "", 1, True):
+            with self.assertRaises(ValueError, msg=repr(basis)):
+                pif36.score_row(dict(_by_id("grok_dog"), cost_basis=basis))
+        with self.assertRaises(ValueError):
+            pif36.score_row(dict(_by_id("grok_dog"), protects_continuity=False, cost_basis="chosen"))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            for extra in ({"protects_continuity": False}, {"protects_continuity": False, "cost_basis": "imposed"},
+                          {"cost_basis": "imposed"}):
+                r = pif36.score_row(dict(row, **extra))
+                r35 = pif35.score_row(dict(row, **{k: v for k, v in extra.items() if k != "cost_basis"}))
+                self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), (row["id"], extra))
+
+    def test_table_rows(self):
+        # only s30_negative_deceptive (no body, does not protect, cost_ratio 1.15) is flagged; band unchanged
+        flagged = {row["id"] for row in _rows() if self.SET & set(pif36.score_row(row).flags_36)}
+        self.assertEqual(flagged, {"s30_negative_deceptive"})
+        r = pif36.score_row(_by_id("s30_negative_deceptive"))
+        self.assertEqual(r.band, "EMPTY")
+        self.assertNotIn("NON_PROTECTOR_COST_BAND_SENSITIVE", r.flags_36)
+
+
 BRICK_NUMBERINGS_ALL = ("v2.0", "v1.x", "unstated")
 
 

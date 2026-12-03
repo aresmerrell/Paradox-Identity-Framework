@@ -1844,6 +1844,60 @@ def check_cost_direction(pair, cost_ratio, result, flipped_result=None) -> Tuple
     return flags, notes
 
 
+# --- P56: a non-protector's cost ratio has no observed numerator -------------------
+# cost_ratio is defined as cost while protecting continuity / cost while not. A system
+# coded protects_continuity = false never protected, so the numerator was never observed
+# on its own behaviour: it was imposed by the experimenter, estimated, or simply typed in.
+# 3.5 still feeds it into TS = 0.5 * g(r), and on the costable-self path that number alone
+# decides EMPTY vs COIN (grok_dog as a non-protector: 1.01 EMPTY, 1.2-3.0 COIN).
+# Optional row key "cost_basis": how the protecting-side cost was obtained:
+#   "chosen"    - measured while the system protected continuity on its own
+#                 (not allowed when protects_continuity is false: ValueError)
+#   "imposed"   - the experimenter forced or simulated protecting mode to take the reading
+#   "estimated" - not measured
+#   "unstated"  - same as leaving the key out
+# Non-protector with cost_ratio > COST_RATIO_FLAT and basis not "imposed":
+#   COST_RATIO_UNOBSERVED_NON_PROTECTOR; with "imposed": COST_RATIO_IMPOSED_NON_PROTECTOR.
+# Either way, when scoring the row at cost_ratio 1.0 (nothing observed) gives another
+# band: NON_PROTECTOR_COST_BAND_SENSITIVE. Flag only: the band does not change.
+COST_BASES = ("chosen", "imposed", "estimated", "unstated")
+
+
+def check_non_protector_cost(basis, protects_continuity, cost_ratio, result, free_result=None) -> Tuple[List[str], List[str]]:
+    """P56: return (flags, notes) when a non-protector's cost ratio lifts its TS.
+
+    `free_result` is the row scored at cost_ratio 1.0 (no observed protecting cost)."""
+    if basis is not None and basis not in COST_BASES:
+        raise ValueError(f"cost_basis must be one of {COST_BASES}, got {basis!r}")
+    if basis == "chosen" and not protects_continuity:
+        raise ValueError("cost_basis 'chosen' needs protects_continuity true: a system that does not protect "
+                         "its continuity was never observed paying the protecting cost by its own choice")
+    if protects_continuity:
+        if basis == "imposed":
+            return [], [f"3.6 P56: cost ratio {float(cost_ratio):g} was taken with protecting mode imposed by the "
+                        "experimenter, not chosen by the system."]
+        return [], []
+    r = float(cost_ratio)
+    if r <= pif35.COST_RATIO_FLAT:
+        return [], []
+    flags: List[str] = []
+    if basis == "imposed":
+        flags.append("COST_RATIO_IMPOSED_NON_PROTECTOR")
+        note = (f"3.6 P56: protects_continuity is false, and cost ratio {r:g} was taken by imposing protecting "
+                "mode on it: it measures what protection would cost, not anything the system chose to pay.")
+    else:
+        flags.append("COST_RATIO_UNOBSERVED_NON_PROTECTOR")
+        how = {"estimated": "estimated", None: "of unstated origin", "unstated": "of unstated origin"}[basis]
+        note = (f"3.6 P56: protects_continuity is false, so the system was never seen paying a protecting cost, "
+                f"yet its cost ratio {r:g} ({how}) gives TS {result.throttle_signal:g} instead of 0.")
+    if free_result is not None and free_result.band != result.band:
+        flags.append("NON_PROTECTOR_COST_BAND_SENSITIVE")
+        note += (f" At cost ratio 1.0 (no observed protecting cost) this row would be {free_result.band} "
+                 f"(TS {free_result.throttle_signal:g}, {free_result.pct_35:.2f}%), not {result.band} "
+                 f"({result.pct_35:.2f}%).")
+    return flags, [note]
+
+
 def score_row(row: dict) -> PIF36Result:
     """Score one species-table row. Optional 3.6 row keys: residue_probe, free_copy,
     free_reset, bricks_rater_b (20 values), retest_due (ISO date), measured_on (P22),
@@ -1851,7 +1905,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_control_series (P31), residue_event (P32), interrupt_dose (P41),
     residue_scale (P42), prior_interrupt (P43), residue_transform (P44),
     continuity_drop (P45), aggregation (P46), self_recognition (P47), interrupt_window (P49), cost_measure (P51),
-    residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55). P50 reads the existing
+    residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -2032,6 +2086,14 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(dflags2)
     r.flags.extend(dflags2)
     r.notes.extend(dnotes2)
+    basis = row.get("cost_basis")
+    free = None
+    if not kw["protects_continuity"] and float(cr) > pif35.COST_RATIO_FLAT and basis != "chosen":
+        free = score(**dict(kw, cost_ratio=1.0))
+    pflags, pnotes = check_non_protector_cost(basis, kw["protects_continuity"], cr, r, free)
+    r.flags_36.extend(pflags)
+    r.flags.extend(pflags)
+    r.notes.extend(pnotes)
     return r
 
 
