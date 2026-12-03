@@ -402,5 +402,22 @@ class TestSpeciesTable(unittest.TestCase):
         self.assertAlmostEqual(cheat.throttle_signal, 0.979, places=3)
         self.assertEqual(pif35.cost_signal(0.0), pif35.cost_signal(1.0))  # below 1 is scored as free
 
+    def test_non_protector_cost_ratio_moves_band(self):
+        # 3.5 behaviour pinned (P56): a non-protector never paid a protecting cost, yet its
+        # cost ratio feeds TS = 0.5*g(r) and alone decides EMPTY vs COIN on the costable path
+        dog = dict(next(r for r in TABLE["rows"] if r["id"] == "grok_dog"), protects_continuity=False)
+        expect = {1.0: ("EMPTY", 0.0), 1.2: ("COIN", 6.24), 1.5: ("COIN", 17.52), 1.8: ("COIN", 18.97)}
+        for cr, (band, pct) in expect.items():
+            r = pif35.score_row(dict(dog, cost_ratio=cr))
+            self.assertEqual((r.band, r.pct_35), (band, pct), cr)
+        self.assertAlmostEqual(pif35.throttle_signal(1.8, False), pif35.NOT_PROTECTING_WEIGHT)
+        # the table's one non-protector above the free edge: no body, so TS moves the percentage only
+        neg = next(r for r in TABLE["rows"] if r["id"] == "s30_negative_deceptive")
+        self.assertFalse(neg["protects_continuity"])
+        self.assertGreater(neg["cost_ratio"], pif35.COST_RATIO_FLAT)
+        r, r1 = pif35.score_row(neg), pif35.score_row(dict(neg, cost_ratio=1.0))
+        self.assertEqual((r.band, r1.band), ("EMPTY", "EMPTY"))
+        self.assertEqual((r.pct_35, r1.pct_35), (1.75, 0.0))
+
 if __name__ == "__main__":
     unittest.main()
