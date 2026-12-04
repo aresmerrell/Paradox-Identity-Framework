@@ -890,6 +890,62 @@ class TestP33TailPaddedFit(unittest.TestCase):
             self.assertNotIn("RESIDUE_TAIL_PADDED_FIT", pif36.score_row(row).flags_36, row["id"])
 
 
+class TestP57FormGate(unittest.TestCase):
+    """P57: Brick 1 (persistent embodied form) and costable_self are never cross-checked (flag only)."""
+
+    SET = {"COSTABLE_SELF_WITHOUT_FORM", "FORM_WITHOUT_COSTABLE_SELF", "FORM_GATE_BAND_SENSITIVE"}
+
+    @staticmethod
+    def _b1(row, v):
+        return dict(row, crucible=[v] + list(row["crucible"][1:]))
+
+    def test_stable_35_brick1_zero_still_patient(self):
+        for rid in ("grok_dog", "readme_healthy_human"):
+            self.assertEqual(pif35.score_row(self._b1(_by_id(rid), 0.0)).band, "PATIENT", rid)
+
+    def test_costable_without_form_flagged(self):
+        r = pif36.score_row(self._b1(_by_id("grok_dog"), 0.0))
+        self.assertEqual(r.band, "PATIENT")  # flag only
+        self.assertTrue({"COSTABLE_SELF_WITHOUT_FORM", "FORM_GATE_BAND_SENSITIVE"} <= set(r.flags_36))
+        note = [n for n in r.notes if "3.6 P57" in n][0]
+        self.assertIn("would be COIN", note)
+        r = pif36.score_row(dict(self._b1(_by_id("grok_dog"), 0.0), costable_basis="body"))
+        self.assertIn("COSTABLE_SELF_WITHOUT_FORM", r.flags_36)
+
+    def test_substrate_basis_is_info_only(self):
+        for basis in ("substrate", "other"):
+            r = pif36.score_row(dict(self._b1(_by_id("grok_dog"), 0.0), costable_basis=basis))
+            self.assertFalse(self.SET & set(r.flags_36), basis)
+            self.assertTrue(any("3.6 P57" in n and basis in n for n in r.notes), basis)
+
+    def test_form_without_costable_self(self):
+        row = dict(self._b1(_by_id("grok_dog"), 1.0), costable_self=False)
+        r = pif36.score_row(row)
+        self.assertEqual(r.band, "COIN")
+        self.assertTrue({"FORM_WITHOUT_COSTABLE_SELF", "FORM_GATE_BAND_SENSITIVE"} <= set(r.flags_36))
+
+    def test_no_flag_in_agreement_or_edges(self):
+        self.assertFalse(self.SET & set(pif36.score_row(_by_id("grok_dog")).flags_36))
+        self.assertFalse(self.SET & set(pif36.score_row(self._b1(_by_id("grok_dog"), pif36.FORM_GATE_LOW)).flags_36))
+        row = dict(self._b1(_by_id("grok_dog"), 0.74), costable_self=False)
+        self.assertFalse(self.SET & set(pif36.score_row(row).flags_36))
+
+    def test_table_only_single_tree_flagged_and_bands_unchanged(self):
+        flagged = []
+        for row in ROWS:
+            r36, r35 = pif36.score_row(row), pif35.score_row(row)
+            self.assertEqual(r36.band, r35.band, row["id"])
+            if self.SET & set(r36.flags_36):
+                flagged.append(row["id"])
+        self.assertEqual(flagged, ["v14_single_tree"])
+
+    def test_bad_values_rejected(self):
+        with self.assertRaises(ValueError):
+            pif36.score_row(dict(_by_id("grok_dog"), costable_basis="soul"))
+        with self.assertRaises(ValueError):
+            pif36.score_row(dict(_by_id("v21_interrupt_messy_no_body"), costable_basis="body"))
+
+
 if __name__ == "__main__":
     unittest.main()
 

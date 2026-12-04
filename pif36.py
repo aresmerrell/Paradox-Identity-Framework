@@ -1898,6 +1898,55 @@ def check_non_protector_cost(basis, protects_continuity, cost_ratio, result, fre
     return flags, [note]
 
 
+# ---------------------------------------------------------------------------
+# P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
+# ---------------------------------------------------------------------------
+# Optional row key "costable_basis": what the costable self is made of:
+#   "body"      - a persistent physical body (should agree with a high Brick 1)
+#   "substrate" - a non-bodily costable substrate (compute, hardware, a colony's nest, ...)
+#   "other"     - something else, described elsewhere in the row
+#   "unstated"  - same as leaving the key out
+# costable_self true with Brick 1 < FORM_GATE_LOW and basis not substrate/other:
+#   COSTABLE_SELF_WITHOUT_FORM. costable_self false with Brick 1 >= FORM_GATE_HIGH:
+#   FORM_WITHOUT_COSTABLE_SELF. Either way, when the row scored with costable_self
+#   flipped gives another band: FORM_GATE_BAND_SENSITIVE. Flag only: the band does not change.
+COSTABLE_BASES = ("body", "substrate", "other", "unstated")
+FORM_GATE_LOW = 0.25
+FORM_GATE_HIGH = 0.75
+
+
+def check_form_gate(basis, costable_self, bricks, result, flipped_result=None) -> Tuple[List[str], List[str]]:
+    """P57: return (flags, notes) when Brick 1 and costable_self disagree.
+
+    `flipped_result` is the row scored with costable_self inverted."""
+    if basis is not None and basis not in COSTABLE_BASES:
+        raise ValueError(f"costable_basis must be one of {COSTABLE_BASES}, got {basis!r}")
+    if basis in ("body", "substrate", "other") and not costable_self:
+        raise ValueError(f"costable_basis {basis!r} needs costable_self true")
+    b1 = float(bricks[0])
+    flags: List[str] = []
+    if costable_self and b1 < FORM_GATE_LOW:
+        if basis in ("substrate", "other"):
+            return [], [f"3.6 P57: Brick 1 (persistent embodied form) is {b1:g}, and the costable self is "
+                        f"declared as {basis}, not a body."]
+        flags.append("COSTABLE_SELF_WITHOUT_FORM")
+        what = "a body" if basis == "body" else "nothing stated"
+        note = (f"3.6 P57: costable_self is true (costable_basis: {what}), but Brick 1 (persistent embodied form) "
+                f"is graded {b1:g}: the row says the self can be costed while grading it as having almost no "
+                f"persistent form to cost. State costable_basis 'substrate' or 'other' if the cost falls on something else.")
+    elif not costable_self and b1 >= FORM_GATE_HIGH:
+        flags.append("FORM_WITHOUT_COSTABLE_SELF")
+        note = (f"3.6 P57: Brick 1 (persistent embodied form) is graded {b1:g}, yet costable_self is false, so the "
+                f"row is scored on the no-body path (PATIENT impossible).")
+    else:
+        return [], []
+    if flipped_result is not None and flipped_result.band != result.band:
+        flags.append("FORM_GATE_BAND_SENSITIVE")
+        note += (f" With costable_self {'false' if costable_self else 'true'} this row would be "
+                 f"{flipped_result.band}, not {result.band}.")
+    return flags, [note]
+
+
 def score_row(row: dict) -> PIF36Result:
     """Score one species-table row. Optional 3.6 row keys: residue_probe, free_copy,
     free_reset, bricks_rater_b (20 values), retest_due (ISO date), measured_on (P22),
@@ -1905,7 +1954,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_control_series (P31), residue_event (P32), interrupt_dose (P41),
     residue_scale (P42), prior_interrupt (P43), residue_transform (P44),
     continuity_drop (P45), aggregation (P46), self_recognition (P47), interrupt_window (P49), cost_measure (P51),
-    residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56). P50 reads the existing
+    residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -2094,6 +2143,15 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(pflags)
     r.flags.extend(pflags)
     r.notes.extend(pnotes)
+    cbasis = row.get("costable_basis")
+    b1 = float(kw["bricks"][0])
+    flipped_cs = None
+    if (kw["costable_self"] and b1 < FORM_GATE_LOW and cbasis not in ("substrate", "other")) or             (not kw["costable_self"] and b1 >= FORM_GATE_HIGH):
+        flipped_cs = score(**dict(kw, costable_self=not kw["costable_self"]))
+    fflags, fnotes = check_form_gate(cbasis, kw["costable_self"], kw["bricks"], r, flipped_cs)
+    r.flags_36.extend(fflags)
+    r.flags.extend(fflags)
+    r.notes.extend(fnotes)
     return r
 
 
