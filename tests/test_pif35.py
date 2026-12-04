@@ -419,5 +419,15 @@ class TestSpeciesTable(unittest.TestCase):
         self.assertEqual((r.band, r1.band), ("EMPTY", "EMPTY"))
         self.assertEqual((r.pct_35, r1.pct_35), (1.75, 0.0))
 
+    def test_brick1_and_costable_self_not_cross_checked(self):
+        # 3.5 behaviour pinned (P57): Brick 1 (embodied form) never touches the costable_self gate
+        for rid, pct in (("grok_dog", 30.55), ("readme_healthy_human", 78.4)):
+            row = next(r for r in TABLE["rows"] if r["id"] == rid)
+            r = pif35.score_row(dict(row, crucible=[0.0] + list(row["crucible"][1:])))
+            self.assertEqual((r.band, r.pct_35), ("PATIENT", pct), rid)
+        dog = next(r for r in TABLE["rows"] if r["id"] == "grok_dog")
+        r = pif35.score_row(dict(dog, crucible=[1.0] + list(dog["crucible"][1:]), costable_self=False))
+        self.assertEqual(r.band, "COIN")
+
 if __name__ == "__main__":
     unittest.main()
