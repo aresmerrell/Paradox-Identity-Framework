@@ -2212,3 +2212,94 @@ def _by_id(rid):
 def _rows():
     t = _load_table()
     return t["rows"] if isinstance(t, dict) else t
+
+
+class TestP58DogTestRules(unittest.TestCase):
+    """P58: only Dog Test Rule 4 is checked; Rules 1, 2, 3, 5 and the care period are never recorded (flag only)."""
+
+    SET = {"DOG_TEST_UNRECORDED", "DOG_TEST_RULE_BROKEN", "DOG_TEST_CARE_SHORT", "DOG_TEST_VOID_BAND_SENSITIVE"}
+    KEPT = {"1": True, "2": True, "3": True, "5": True}
+
+    def _row(self, **dt):
+        return dict(_by_id("grok_dog_postloss"), dog_test=dt)
+
+    def test_stable_35_cannot_see_broken_rules(self):
+        # a fresh instance (Rule 5) or open language channels (Rule 3) are not inputs: same PATIENT
+        row = self._row(trial="mvv", care_months=4, rules={"1": True, "2": True, "3": False, "5": False})
+        self.assertEqual(pif35.score_row(row).band, "PATIENT")
+        void = pif35.score_row(dict(row, residue_series=None))
+        self.assertEqual(void.band, "COIN")
+
+    def test_table_row_unrecorded_flagged_band_unchanged(self):
+        r = pif36.score_row(_by_id("grok_dog_postloss"))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertTrue({"DOG_TEST_UNRECORDED", "DOG_TEST_VOID_BAND_SENSITIVE"} <= set(r.flags_36))
+        self.assertIn("DOG_TEST_UNRECORDED", r.flags)
+        note = [n for n in r.notes if "3.6 P58" in n][0]
+        self.assertIn("would be COIN", note)
+
+    def test_complete_record_no_flag(self):
+        for trial, months in (("mvv", 3), ("mvv", 6), ("confirmatory", 180), ("other", 0.5)):
+            r = pif36.score_row(self._row(trial=trial, care_months=months, rules=dict(self.KEPT)))
+            self.assertFalse(self.SET & set(r.flags_36), (trial, months))
+            self.assertTrue(any("3.6 P58" in n and "complete" in n for n in r.notes))
+            self.assertEqual(r.band, "PATIENT")
+
+    def test_partial_record_unrecorded(self):
+        cases = (dict(trial="mvv", care_months=4, rules={"1": True, "2": True, "3": True}),
+                 dict(trial="mvv", care_months=4, rules=dict(self.KEPT, **{"2": None})),
+                 dict(trial="unstated", care_months=4, rules=dict(self.KEPT)),
+                 dict(trial="mvv", rules=dict(self.KEPT)))
+        for dt in cases:
+            r = pif36.score_row(self._row(**dt))
+            self.assertIn("DOG_TEST_UNRECORDED", r.flags_36, dt)
+            self.assertEqual(r.band, "PATIENT")
+
+    def test_broken_rule_and_short_care(self):
+        r = pif36.score_row(self._row(trial="mvv", care_months=4, rules=dict(self.KEPT, **{"5": False})))
+        self.assertTrue({"DOG_TEST_RULE_BROKEN", "DOG_TEST_VOID_BAND_SENSITIVE"} <= set(r.flags_36))
+        self.assertNotIn("DOG_TEST_UNRECORDED", r.flags_36)
+        self.assertEqual(r.band, "PATIENT")
+        r = pif36.score_row(self._row(trial="mvv", care_months=2.9, rules=dict(self.KEPT)))
+        self.assertIn("DOG_TEST_CARE_SHORT", r.flags_36)
+        r = pif36.score_row(self._row(trial="confirmatory", care_months=60, rules=dict(self.KEPT)))
+        self.assertIn("DOG_TEST_CARE_SHORT", r.flags_36)
+
+    def test_no_band_sensitivity_when_void_changes_nothing(self):
+        # a post-loss COIN row (Rule 4 fails anyway) stays COIN with the series discarded
+        row = dict(_by_id("grok_dog_postloss"), residue_series=pif35.residue_series_from_curve(0.85, 0.05, (0, 1, 2, 4)))
+        r = pif36.score_row(row)
+        self.assertEqual(r.band, "COIN")
+        self.assertIn("DOG_TEST_UNRECORDED", r.flags_36)
+        self.assertNotIn("DOG_TEST_VOID_BAND_SENSITIVE", r.flags_36)
+
+    def test_interrupt_rows_info_only(self):
+        r = pif36.score_row(_by_id("grok_dog"))
+        self.assertFalse(self.SET & set(r.flags_36))
+        r = pif36.score_row(dict(_by_id("grok_dog"), dog_test={"trial": "mvv", "care_months": 1, "rules": {"5": False}}))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P58" in n and "interrupt" in n for n in r.notes))
+
+    def test_table_only_dog_postloss_flagged_bands_unchanged(self):
+        flagged = []
+        for row in ROWS:
+            r36, r35 = pif36.score_row(row), pif35.score_row(row)
+            self.assertEqual((r36.band, r36.pct_35), (r35.band, r35.pct_35), row["id"])
+            if self.SET & set(r36.flags_36):
+                flagged.append(row["id"])
+        self.assertEqual(flagged, ["grok_dog_postloss"])
+
+    def test_band_never_changes(self):
+        for dt in ({"trial": "mvv", "care_months": 0, "rules": {"1": False, "2": False, "3": False, "5": False}},
+                   {"trial": "confirmatory", "care_months": 200, "rules": dict(self.KEPT)}):
+            for row in ROWS:
+                r = pif36.score_row(dict(row, dog_test=dt))
+                self.assertEqual((r.band, r.pct_35), (pif35.score_row(row).band, pif35.score_row(row).pct_35), row["id"])
+
+    def test_bad_values_rejected(self):
+        bad = ("yes", {"trial": "short"}, {"trial": "mvv", "care_months": -1}, {"trial": "mvv", "care_months": True},
+               {"rules": {"4": True}}, {"rules": {"6": True}}, {"rules": {"1": "yes"}}, {"rules": [True]},
+               {"observer": "x"})
+        for dt in bad:
+            with self.assertRaises(ValueError, msg=repr(dt)):
+                pif36.score_row(dict(_by_id("grok_dog_postloss"), dog_test=dt))
