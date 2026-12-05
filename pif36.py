@@ -1947,6 +1947,102 @@ def check_form_gate(basis, costable_self, bricks, result, flipped_result=None) -
     return flags, [note]
 
 
+# ---------------------------------------------------------------------------
+# P58: only Dog Test Rule 4 is checked; Rules 1, 2, 3, 5 and the care period are never recorded
+# ---------------------------------------------------------------------------
+# Optional row key "dog_test" (a post-loss series is a Dog Test result):
+#   {"trial": "mvv" | "confirmatory" | "other" | "unstated",
+#    "care_months": months of pre-loss care before the loss (number >= 0),
+#    "rules": {"1": true/false/null, "2": ..., "3": ..., "5": ...}}
+# Rule 4 is computed from the residue series and may not be typed in. dog_test_protocol.md
+# says a broken Rule 1 "zeros the execution window" and a broken Rule 5 "zeros the trial";
+# Rules 2 and 3 are "immutable" pass conditions. In 3.5 none of this is an input.
+#   DOG_TEST_UNRECORDED          post-loss row with no record, trial unstated, care_months missing,
+#                                or any of rules 1/2/3/5 missing or null
+#   DOG_TEST_RULE_BROKEN         any of rules 1/2/3/5 recorded false
+#   DOG_TEST_CARE_SHORT          care_months below the trial minimum (MVV 3 months, confirmatory 15 years)
+#   DOG_TEST_VOID_BAND_SENSITIVE any of the above, and the row scored with the post-loss series
+#                                discarded (trial void) lands in another band
+# Flag only: the band does not change.
+DOG_TEST_TRIALS = ("mvv", "confirmatory", "other", "unstated")
+DOG_TEST_RULES = ("1", "2", "3", "5")
+DOG_TEST_KEYS = ("trial", "care_months", "rules")
+DOG_TEST_MIN_CARE_MONTHS = {"mvv": 3.0, "confirmatory": 180.0}
+
+
+def _check_dog_test(dt):
+    if not isinstance(dt, dict):
+        raise ValueError("dog_test must be an object with keys trial, care_months, rules")
+    extra = set(dt) - set(DOG_TEST_KEYS)
+    if extra:
+        raise ValueError(f"dog_test has unknown keys {sorted(extra)}; allowed {DOG_TEST_KEYS}")
+    trial = dt.get("trial", "unstated")
+    if trial not in DOG_TEST_TRIALS:
+        raise ValueError(f"dog_test trial must be one of {DOG_TEST_TRIALS}, got {trial!r}")
+    cm = dt.get("care_months")
+    if cm is not None and (isinstance(cm, bool) or not isinstance(cm, (int, float))
+                           or not math.isfinite(cm) or cm < 0):
+        raise ValueError(f"dog_test care_months must be a number >= 0, got {cm!r}")
+    rules = dt.get("rules", {})
+    if not isinstance(rules, dict):
+        raise ValueError("dog_test rules must be an object keyed '1', '2', '3', '5'")
+    for k, v in rules.items():
+        if str(k) == "4":
+            raise ValueError("dog_test rules: Rule 4 is computed from the residue series, not typed in")
+        if str(k) not in DOG_TEST_RULES:
+            raise ValueError(f"dog_test rules keys must be among {DOG_TEST_RULES}, got {k!r}")
+        if v is not None and not isinstance(v, bool):
+            raise ValueError(f"dog_test rule {k} must be true, false or null, got {v!r}")
+    rules = {str(k): v for k, v in rules.items()}
+    return trial, cm, rules
+
+
+def check_dog_test(dt, context, result, void_result=None) -> Tuple[List[str], List[str]]:
+    """P58: return (flags, notes) for the Dog Test rules the scorer cannot see.
+
+    `void_result` is the row scored with the post-loss series discarded (trial void)."""
+    if dt is None and context != "post_loss":
+        return [], []
+    if dt is not None:
+        trial, cm, rules = _check_dog_test(dt)
+    else:
+        trial, cm, rules = "unstated", None, {}
+    if context != "post_loss":
+        return [], [f"3.6 P58: dog_test recorded, but residue_context is {context!r}; the Dog Test rules "
+                    f"apply to a post-loss series, so the record is not checked against this row."]
+    flags: List[str] = []
+    parts: List[str] = []
+    missing = [k for k in DOG_TEST_RULES if rules.get(k) is None]
+    if dt is None or trial == "unstated" or cm is None or missing:
+        flags.append("DOG_TEST_UNRECORDED")
+        what = []
+        if dt is None:
+            what.append("no dog_test record")
+        else:
+            if trial == "unstated":
+                what.append("trial type unstated")
+            if cm is None:
+                what.append("care period unstated")
+            if missing:
+                what.append("rules " + ", ".join(missing) + " not recorded")
+        parts.append("only Rule 4 (post-loss residue) is checked; " + "; ".join(what))
+    broken = [k for k in DOG_TEST_RULES if rules.get(k) is False]
+    if broken:
+        flags.append("DOG_TEST_RULE_BROKEN")
+        parts.append("rule(s) " + ", ".join(broken) + " recorded as broken (the protocol voids the trial)")
+    need = DOG_TEST_MIN_CARE_MONTHS.get(trial)
+    if need is not None and cm is not None and cm < need:
+        flags.append("DOG_TEST_CARE_SHORT")
+        parts.append(f"care period {cm:g} months < {need:g} months required for a {trial} trial")
+    if not flags:
+        return [], [f"3.6 P58: Dog Test record complete ({trial}, {cm:g} months of care, rules 1, 2, 3, 5 kept)."]
+    note = "3.6 P58: " + "; ".join(parts) + "."
+    if void_result is not None and void_result.band != result.band:
+        flags.append("DOG_TEST_VOID_BAND_SENSITIVE")
+        note += f" If the trial is void and its post-loss series discarded, this row would be {void_result.band}, not {result.band}."
+    return flags, [note]
+
+
 def score_row(row: dict) -> PIF36Result:
     """Score one species-table row. Optional 3.6 row keys: residue_probe, free_copy,
     free_reset, bricks_rater_b (20 values), retest_due (ISO date), measured_on (P22),
@@ -1954,7 +2050,8 @@ def score_row(row: dict) -> PIF36Result:
     residue_control_series (P31), residue_event (P32), interrupt_dose (P41),
     residue_scale (P42), prior_interrupt (P43), residue_transform (P44),
     continuity_drop (P45), aggregation (P46), self_recognition (P47), interrupt_window (P49), cost_measure (P51),
-    residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57). P50 reads the existing
+    residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
+    dog_test (P58). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -2152,6 +2249,15 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(fflags)
     r.flags.extend(fflags)
     r.notes.extend(fnotes)
+    dt = row.get("dog_test")
+    void = None
+    if kw["residue_context"] == "post_loss":
+        void = score(**dict(kw, residue_series=None, residue_clock=None,
+                            residue_control_series=None, residue_event=None))
+    tflags2, tnotes2 = check_dog_test(dt, kw["residue_context"], r, void)
+    r.flags_36.extend(tflags2)
+    r.flags.extend(tflags2)
+    r.notes.extend(tnotes2)
     return r
 
 
