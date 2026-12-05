@@ -40,6 +40,7 @@ v2.0 README order: **Crucible = bricks 1–5** (1 embodiment, 2 minimal self, 3 
 7. **Two residue contexts.**
    - `interrupt` (pre-loss baseline): Grok's intended λ is about 0.5–0.9/h. Only the hard bounds above apply.
    - `post_loss` (Dog Test): Rule 4 also applies. Observers need at least 48 h of samples, and the fitted residue at 48 h must be ≥ 0.05, meaning recovery is still plottable.
+   - Rule 4 is the only Dog Test rule the scorer checks. Rules 1 (bound to one body), 2 (observer deprivation probes), 3 (no text about the target), 5 (same instance before and after the loss) and the care period (MVV 3–6 months, confirmatory 15 years) are not inputs, so a post-loss row scores the same whether they held or not: `grok_dog_postloss` is PATIENT either way, and COIN if its post-loss series is discarded as the protocol says a broken Rule 1 or 5 requires. Record them alongside any post-loss row. See P58 in `PIF_3.6_PATCHES.md`.
 8. **No-body path restored and tightened.**
    - Without a costable self, COIN requires a VALID Δ₀ ≥ 0.35 **and** an independent `interrupt_evidence` flag.
    - Pure linguistic residue stays EMPTY and is flagged `LINGUISTIC_RESIDUE_ONLY`.

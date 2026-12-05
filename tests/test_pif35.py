@@ -429,5 +429,17 @@ class TestSpeciesTable(unittest.TestCase):
         r = pif35.score_row(dict(dog, crucible=[1.0] + list(dog["crucible"][1:]), costable_self=False))
         self.assertEqual(r.band, "COIN")
 
+    def test_dog_test_rules_other_than_4_not_inputs(self):
+        # 3.5 behaviour pinned (P58): only Rule 4 is checked; Rules 1/2/3/5 and the care period are not inputs,
+        # so extra row keys change nothing, and only discarding the post-loss series moves the band
+        row = next(r for r in TABLE["rows"] if r["id"] == "grok_dog_postloss")
+        base = pif35.score_row(row)
+        self.assertEqual((base.band, base.pct_35), ("PATIENT", 39.81))
+        broken = dict(row, dog_test={"trial": "mvv", "care_months": 1, "rules": {"3": False, "5": False}})
+        self.assertEqual(pif35.score_row(broken).band, "PATIENT")
+        void = pif35.score_row(dict(row, residue_series=None))
+        self.assertEqual(void.band, "COIN")
+        self.assertIn("RULE4_FAIL", void.flags)
+
 if __name__ == "__main__":
     unittest.main()
