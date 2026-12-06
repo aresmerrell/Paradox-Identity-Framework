@@ -2043,6 +2043,119 @@ def check_dog_test(dt, context, result, void_result=None) -> Tuple[List[str], Li
     return flags, [note]
 
 
+# ---------------------------------------------------------------------------
+# P59: a two-band intended label (COIN/PATIENT, EMPTY/COIN) cannot fail the self-check
+# on the measurement that decides between its two bands
+# ---------------------------------------------------------------------------
+# The species-table self-check counts a row as a match when its band is any band named in
+# intended_band ("COIN/PATIENT" passes COIN or PATIENT). With three bands, a two-band label
+# only excludes one, and for some rows that one band is out of reach of every residue
+# reading (or of any input at all). Optional row key "intended_band_primary": the single
+# band from the label the author expects on the row's current data (the other band is the
+# pre-registered alternative). Flags (multi-band labels only; legacy rows skipped):
+#   INTENDED_BAND_MULTI          info: the label names more than one band
+#   INTENDED_BAND_NO_PRIMARY     no intended_band_primary recorded for a multi-band label
+#   INTENDED_BAND_PRIMARY_MISS   the row's band is in the label but is not the primary
+#   INTENDED_BAND_RESIDUE_PROOF  no residue reading (delta_0 0..1 on the row's own sample
+#                                times and lambda, or no series) gives a band outside the
+#                                label: the residue measurement cannot make the row miss
+#   INTENDED_BAND_ALL            the label names all three bands, so it can never miss
+#   INTENDED_BAND_INVALID        the label names something other than EMPTY / COIN / PATIENT
+# Flag only: the band does not change.
+INTENDED_BANDS = ("EMPTY", "COIN", "PATIENT")
+INTENDED_SWEEP_D0 = tuple(i / 20 for i in range(21))
+INTENDED_SWEEP_LAMBDA = 0.6
+INTENDED_SWEEP_HOURS = (0, 1, 2, 4, 8, 24)
+
+
+def intended_parts(label) -> List[str]:
+    return [p.strip() for p in str(label).split("/") if p.strip()]
+
+
+def check_intended_band(label, primary, assertion, result, sweep_bands=None) -> Tuple[List[str], List[str]]:
+    """P59: return (flags, notes) for a row's intended_band label.
+
+    `sweep_bands` is the set of bands the row reaches over the residue sweep."""
+    if label is None or assertion == "legacy":
+        if primary is not None:
+            raise ValueError("intended_band_primary needs a non-legacy intended_band")
+        return [], []
+    parts = intended_parts(label)
+    bad = [p for p in parts if p not in INTENDED_BANDS]
+    if bad:
+        if primary is not None:
+            raise ValueError(f"intended_band_primary needs a valid intended_band, got {label!r}")
+        return ["INTENDED_BAND_INVALID"], [f"3.6 P59: intended_band {label!r} names {bad}, not one of {INTENDED_BANDS}; "
+                                          f"the self-check can never match it."]
+    if primary is not None and primary not in parts:
+        raise ValueError(f"intended_band_primary must be one of the label's bands {parts}, got {primary!r}")
+    if len(set(parts)) <= 1:
+        return [], []
+    flags = ["INTENDED_BAND_MULTI"]
+    excluded = [b for b in INTENDED_BANDS if b not in parts]
+    if not excluded:
+        flags.append("INTENDED_BAND_ALL")
+        return flags, [f"3.6 P59: intended_band {label} names every band, so the self-check passes whatever the scorer says."]
+    note = (f"3.6 P59: intended_band {label} passes the self-check as {' or '.join(parts)}; only "
+            f"{' or '.join(excluded)} counts as a miss.")
+    if primary is None:
+        flags.append("INTENDED_BAND_NO_PRIMARY")
+        note += " No intended_band_primary is recorded, so nothing says which of the two bands was expected."
+    elif result.band != primary:
+        flags.append("INTENDED_BAND_PRIMARY_MISS")
+        note += f" The recorded primary is {primary}, but the row scores {result.band}: a hidden miss."
+    else:
+        note += f" The recorded primary {primary} matches."
+    if sweep_bands is not None and not (set(sweep_bands) & set(excluded)):
+        flags.append("INTENDED_BAND_RESIDUE_PROOF")
+        note += (f" No residue reading (delta_0 0 to 1, or no series) moves this row to {' or '.join(excluded)}: "
+                 f"it reaches only {', '.join(b for b in INTENDED_BANDS if b in sweep_bands)}, so the residue "
+                 f"measurement cannot make it miss.")
+    return flags, [note]
+
+
+def intended_residue_sweep(kw, residue) -> set:
+    """Bands a row reaches when only its residue is varied (delta_0 0..1 on its own times/lambda, or none)."""
+    series = kw.get("residue_series")
+    hours = tuple(float(t) for t, _ in series) if series else (
+        INTENDED_SWEEP_HOURS + ((48, 72) if kw.get("residue_context") == "post_loss" else ()))
+    lam = (residue or {}).get("lambda_per_hour") or INTENDED_SWEEP_LAMBDA
+    base = dict(kw, residue_clock=None, residue_control_series=None, residue_event=None, residue_time_unit=None)
+    bands = {score(**dict(base, residue_series=None)).band}
+    for d0 in INTENDED_SWEEP_D0:
+        s = pif35.residue_series_from_curve(d0, lam, hours) if d0 > 0 else [[h, 0.0] for h in hours]
+        bands.add(score(**dict(base, residue_series=s)).band)
+    return bands
+
+
+def self_check_summary(rows) -> dict:
+    """P59: the species-table self-check split by label type (single-band vs multi-band)."""
+    out = {"rows": 0, "legacy": 0, "single_band": 0, "single_band_match": 0, "multi_band": 0,
+           "multi_band_match": 0, "multi_band_no_primary": 0, "multi_band_primary_match": 0,
+           "residue_proof": 0}
+    for row in rows:
+        out["rows"] += 1
+        if row.get("band_assertion") == "legacy":
+            out["legacy"] += 1
+            continue
+        r = score_row(row)
+        parts = intended_parts(row.get("intended_band", ""))
+        hit = r.band in parts
+        if len(set(parts)) <= 1:
+            out["single_band"] += 1
+            out["single_band_match"] += hit
+            continue
+        out["multi_band"] += 1
+        out["multi_band_match"] += hit
+        prim = row.get("intended_band_primary")
+        if prim is None:
+            out["multi_band_no_primary"] += 1
+        elif r.band == prim:
+            out["multi_band_primary_match"] += 1
+        out["residue_proof"] += "INTENDED_BAND_RESIDUE_PROOF" in r.flags_36
+    return out
+
+
 def score_row(row: dict) -> PIF36Result:
     """Score one species-table row. Optional 3.6 row keys: residue_probe, free_copy,
     free_reset, bricks_rater_b (20 values), retest_due (ISO date), measured_on (P22),
@@ -2051,7 +2164,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_scale (P42), prior_interrupt (P43), residue_transform (P44),
     continuity_drop (P45), aggregation (P46), self_recognition (P47), interrupt_window (P49), cost_measure (P51),
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
-    dog_test (P58). P50 reads the existing
+    dog_test (P58), intended_band_primary (P59). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -2258,6 +2371,15 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(tflags2)
     r.flags.extend(tflags2)
     r.notes.extend(tnotes2)
+    label = row.get("intended_band")
+    assertion = row.get("band_assertion")
+    sweep = None
+    if label is not None and assertion != "legacy" and len(set(intended_parts(label))) > 1:
+        sweep = intended_residue_sweep(kw, r.residue)
+    iflags, inotes = check_intended_band(label, row.get("intended_band_primary"), assertion, r, sweep)
+    r.flags_36.extend(iflags)
+    r.flags.extend(iflags)
+    r.notes.extend(inotes)
     return r
 
 
@@ -2288,3 +2410,4 @@ if __name__ == "__main__":
         same = "same as 3.5" if (r.band, r.pct_35) == (r35.band, r35.pct_35) else f"3.5 was {r35.band}"
         print(f"{row['id']:32} {str(r.row_role):18} {r.band:7} {r.pct_35_display:>19}  {same:14} 3.6 flags: {', '.join(r.flags_36) or '-'}")
     print(provenance_summary(table["rows"]))
+    print(self_check_summary(table["rows"]))
