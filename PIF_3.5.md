@@ -54,6 +54,7 @@ v2.0 README order: **Crucible = bricks 1–5** (1 embodiment, 2 minimal self, 3 
     - cost_ratio, protects_continuity, costable_self, interrupt_evidence
     - a residue series and context
     - the intended band, plus a `band_assertion` (`hard` = must pass; `report` = provisional, misses are printed and never tuned)
+    - a two-band intended label (`COIN/PATIENT`, `EMPTY/COIN`) counts as a match for either band, so it can only miss on the third. For the 5 rows that carry one this check cannot be failed by the residue: both overheating Grok rows pass for every Δ₀ from 0 to 1, and the bees' `EMPTY/COIN` excludes only PATIENT, which their C_adj < 2.5 already rules out. Read their "OK" as "not the excluded band", not as a confirmed prediction. See P59 in `PIF_3.6_PATCHES.md`.
     - per-field `provenance` (`repo` / `estimated (Athena, provisional)` / `grok-provisional`) and `legacy` numbers
     README examples should be regenerated with `python3 gen_species_table.py`.
 
