@@ -441,5 +441,23 @@ class TestSpeciesTable(unittest.TestCase):
         self.assertEqual(void.band, "COIN")
         self.assertIn("RULE4_FAIL", void.flags)
 
+    def test_two_band_labels_cannot_miss_on_residue(self):
+        # 3.5 behaviour pinned (P59): a two-band intended label matches either band; for the 5 table rows
+        # that carry one, no residue reading (delta_0 0..1 or none) gives the excluded band
+        two = [r for r in TABLE["rows"] if r["band_assertion"] != "legacy" and "/" in r["intended_band"]]
+        self.assertEqual([r["id"] for r in two], ["s30_positive_sacrifice", "readme_overheating_grok",
+                                                 "git_v2_overheating_grok_vector", "v14_single_bee", "v14_queen_bee"])
+        for row in two:
+            ok = row["intended_band"].split("/")
+            hours = [t for t, _ in row["residue_series"]] if row["residue_series"] else [0, 1, 2, 4, 8, 24]
+            self.assertIn(pif35.score_row(dict(row, residue_series=None)).band, ok, row["id"])
+            for i in range(21):
+                d0 = i / 20
+                s = pif35.residue_series_from_curve(d0, 0.6, hours) if d0 else [[t, 0.0] for t in hours]
+                self.assertIn(pif35.score_row(dict(row, residue_series=s)).band, ok, (row["id"], d0))
+        bee = next(r for r in two if r["id"] == "v14_single_bee")
+        self.assertLess(pif35.score_row(bee).c_adj, 2.5)
+
+
 if __name__ == "__main__":
     unittest.main()
