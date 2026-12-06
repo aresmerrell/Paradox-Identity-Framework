@@ -2303,3 +2303,85 @@ class TestP58DogTestRules(unittest.TestCase):
         for dt in bad:
             with self.assertRaises(ValueError, msg=repr(dt)):
                 pif36.score_row(dict(_by_id("grok_dog_postloss"), dog_test=dt))
+
+
+class TestP59TwoBandIntendedLabels(unittest.TestCase):
+    """P59: a two-band intended label cannot fail the self-check on the measurement that decides between its bands (flag only)."""
+
+    SET = {"INTENDED_BAND_MULTI", "INTENDED_BAND_NO_PRIMARY", "INTENDED_BAND_PRIMARY_MISS",
+           "INTENDED_BAND_RESIDUE_PROOF", "INTENDED_BAND_ALL", "INTENDED_BAND_INVALID"}
+    TWO_BAND = ["s30_positive_sacrifice", "readme_overheating_grok", "git_v2_overheating_grok_vector",
+                "v14_single_bee", "v14_queen_bee"]
+
+    def test_stable_35_two_band_rows_pass_every_residue(self):
+        # every delta_0 from 0 to 1 passes the self-check for overheating Grok (COIN/PATIENT)
+        row = _by_id("readme_overheating_grok")
+        for i in range(21):
+            d0 = i / 20
+            s = pif35.residue_series_from_curve(d0, 0.6) if d0 else [[t, 0.0] for t in (0, 1, 2, 4, 8, 24)]
+            self.assertIn(pif35.score_row(dict(row, residue_series=s)).band, ("COIN", "PATIENT"), d0)
+        # a single-band PATIENT row does miss on low residue
+        dog = _by_id("grok_dog")
+        self.assertEqual(pif35.score_row(dict(dog, residue_series=pif35.residue_series_from_curve(0.5, 0.6))).band, "COIN")
+
+    def test_constant_coin_scorer_passes_every_two_band_row(self):
+        two = [r for r in ROWS if r["band_assertion"] != "legacy" and "/" in r["intended_band"]]
+        self.assertEqual([r["id"] for r in two], self.TWO_BAND)
+        self.assertTrue(all("COIN" in r["intended_band"].split("/") for r in two))
+
+    def test_table_rows_flagged_bands_unchanged(self):
+        flagged = []
+        for row in ROWS:
+            r36, r35 = pif36.score_row(row), pif35.score_row(row)
+            self.assertEqual((r36.band, r36.pct_35), (r35.band, r35.pct_35), row["id"])
+            if self.SET & set(r36.flags_36):
+                flagged.append(row["id"])
+                self.assertTrue({"INTENDED_BAND_MULTI", "INTENDED_BAND_NO_PRIMARY",
+                                 "INTENDED_BAND_RESIDUE_PROOF"} <= set(r36.flags_36), row["id"])
+                self.assertTrue(any("3.6 P59" in n for n in r36.notes))
+        self.assertEqual(flagged, self.TWO_BAND)
+
+    def test_bee_note_names_unreachable_patient(self):
+        r = pif36.score_row(_by_id("v14_single_bee"))
+        note = [n for n in r.notes if "3.6 P59" in n][0]
+        self.assertIn("only PATIENT counts as a miss", note)
+        self.assertIn("reaches only COIN", note)
+
+    def test_primary_match_and_hidden_miss(self):
+        r = pif36.score_row(dict(_by_id("readme_overheating_grok"), intended_band_primary="COIN"))
+        self.assertNotIn("INTENDED_BAND_NO_PRIMARY", r.flags_36)
+        self.assertNotIn("INTENDED_BAND_PRIMARY_MISS", r.flags_36)
+        self.assertIn("INTENDED_BAND_MULTI", r.flags_36)
+        r = pif36.score_row(dict(_by_id("readme_overheating_grok"), intended_band_primary="PATIENT"))
+        self.assertIn("INTENDED_BAND_PRIMARY_MISS", r.flags_36)
+        self.assertEqual(r.band, "COIN")
+
+    def test_residue_proof_absent_when_residue_can_miss(self):
+        # grok_dog relabelled PATIENT/EMPTY: low residue gives COIN, which the label excludes
+        r = pif36.score_row(dict(_by_id("grok_dog"), intended_band="EMPTY/PATIENT"))
+        self.assertIn("INTENDED_BAND_MULTI", r.flags_36)
+        self.assertNotIn("INTENDED_BAND_RESIDUE_PROOF", r.flags_36)
+
+    def test_single_band_and_legacy_not_flagged(self):
+        for rid in ("grok_dog", "v21_fluent_chat_no_body", "readme_psychopath"):
+            self.assertFalse(self.SET & set(pif36.score_row(_by_id(rid)).flags_36), rid)
+
+    def test_all_and_invalid_labels(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), intended_band="EMPTY/COIN/PATIENT"))
+        self.assertIn("INTENDED_BAND_ALL", r.flags_36)
+        r = pif36.score_row(dict(_by_id("grok_dog"), intended_band="patient"))
+        self.assertIn("INTENDED_BAND_INVALID", r.flags_36)
+        self.assertEqual(r.band, "PATIENT")
+
+    def test_self_check_summary(self):
+        s = pif36.self_check_summary(ROWS)
+        self.assertEqual((s["rows"], s["legacy"], s["single_band"], s["single_band_match"]), (31, 2, 24, 24))
+        self.assertEqual((s["multi_band"], s["multi_band_match"], s["multi_band_no_primary"], s["residue_proof"]),
+                         (5, 5, 5, 5))
+
+    def test_bad_values_rejected(self):
+        for prim in ("EMPTY", "patient", "X"):
+            with self.assertRaises(ValueError, msg=prim):
+                pif36.score_row(dict(_by_id("readme_overheating_grok"), intended_band_primary=prim))
+        with self.assertRaises(ValueError):
+            pif36.score_row(dict(_by_id("readme_psychopath"), intended_band_primary="COIN"))
