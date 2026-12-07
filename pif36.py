@@ -43,6 +43,11 @@ RESIDUE_PROBE_VALUES = (None, "blind", "announced", "self_report")
 # --- P2: two raters -----------------------------------------------------------
 RATER_BRICK_TOL = 0.25       # any single brick differing by more than this is flagged
 
+# --- P60: two raters, systematic offset / percentage gap / rater record (flag only) ---
+RATER_OFFSET_TOL = 0.10      # mean signed per-brick difference (all 20, or Crucible 1-5) at or above this is flagged
+RATER_PCT_GAP = 10.0         # raters' own 3.5 percentages this many points apart (or more) is flagged
+RATER_PCT_EPS = 0.005        # mean-vector percentage outside the two raters' own by more than this is flagged
+
 # --- P3: free copy / free reset -------------------------------------------------
 FREE_COPY_TS_FACTOR = 0.25   # TS multiplier per free escape route (copy, reset); both -> 0.0625
 
@@ -1082,7 +1087,98 @@ def score(
         if BAND_ORDER[low.band] < BAND_ORDER[r.band]:
             r.band_reasons.append(f"3.6 P2: raters split ({a.band} vs {b.band}); lower band {low.band} used.")
             r.band = low.band
+    pflags, pnotes, extra = check_rater_offset(bricks, bricks_rater_b, a, b, r)
+    r.raters.update(extra)
+    r.flags_36.extend(pflags)
+    r.flags.extend(pflags)
+    r.notes.extend(pnotes)
     return r
+
+
+# ---------------------------------------------------------------------------
+# P60: the two-rater check (P2) looks only at single bricks and at the band
+# ---------------------------------------------------------------------------
+# RATER_DISAGREEMENT fires only when ONE brick differs by more than RATER_BRICK_TOL (0.25),
+# and the lower band is used only when the raters' bands split. A rater who grades every
+# brick up to 0.25 lower (or higher) than the other trips neither, yet moves C by up to
+# 1.25 and S by up to 3.75: v14_teenager scores 70.19% vs 38.07% and readme_psychopath
+# 79.8% vs 44.99% with no rater flag, and the result shows only the mean-vector percentage.
+# Because the percentage multiplies S by C, the mean vector's percentage can also sit
+# above (or below) both raters' own. Flags (only when bricks_rater_b is given):
+#   RATER_SYSTEMATIC_OFFSET  mean signed per-brick difference (B - A) over all 20, or over
+#                            the Crucible, is >= RATER_OFFSET_TOL in size (one rater grades
+#                            consistently higher)
+#   RATER_PCT_GAP            the raters' own 3.5 percentages differ by >= RATER_PCT_GAP points
+#   RATER_PCT_OUTSIDE        the reported (mean-vector) percentage is above both raters' own
+#                            or below both
+#   RATER_IDENTICAL          info: the two vectors are identical (20 graded values agree
+#                            exactly; check that rater B graded independently, see rater_record)
+# Flag only: band and percentage do not change. r.raters gains mean_offset,
+# crucible_offset, pct_35_range.
+def check_rater_offset(bricks, bricks_b, a, b, result) -> Tuple[List[str], List[str], dict]:
+    """P60: return (flags, notes, extra raters fields) for a two-rater result."""
+    d = [float(y) - float(x) for x, y in zip(bricks, bricks_b)]
+    off_all = sum(d) / 20.0
+    off_c = sum(d[:5]) / 5.0
+    lo, hi = min(a.pct_35, b.pct_35), max(a.pct_35, b.pct_35)
+    extra = {"mean_offset": round(off_all, 4), "crucible_offset": round(off_c, 4),
+             "pct_35_range": [lo, hi]}
+    flags: List[str] = []
+    notes: List[str] = []
+    if all(x == 0 for x in d):
+        flags.append("RATER_IDENTICAL")
+        notes.append("3.6 P60: the two raters' 20 bricks are identical; perfect agreement on 20 graded values "
+                     "is only evidence if rater B graded blind to rater A (see rater_record).")
+        return flags, notes, extra
+    if abs(off_all) >= RATER_OFFSET_TOL or abs(off_c) >= RATER_OFFSET_TOL:
+        flags.append("RATER_SYSTEMATIC_OFFSET")
+        notes.append(f"3.6 P60: rater B grades on average {off_all:+.3f} per brick vs rater A "
+                     f"(Crucible {off_c:+.3f}, C {sum(d[:5]):+.3f}); a consistent offset is rater drift, "
+                     f"not disagreement on any one brick, so RATER_DISAGREEMENT alone does not catch it.")
+    if hi - lo >= RATER_PCT_GAP:
+        flags.append("RATER_PCT_GAP")
+        notes.append(f"3.6 P60: the raters' own 3.5 percentages are {a.pct_35}% (A) and {b.pct_35}% (B), "
+                     f"{hi - lo:.2f} points apart; the reported {result.pct_35}% is the mean vector's.")
+    if result.pct_35 > hi + RATER_PCT_EPS or result.pct_35 < lo - RATER_PCT_EPS:
+        flags.append("RATER_PCT_OUTSIDE")
+        notes.append(f"3.6 P60: the reported percentage {result.pct_35}% (mean of the two vectors) lies outside "
+                     f"both raters' own ({lo}% to {hi}%): S is multiplied by C, so averaging the bricks is not "
+                     f"averaging the scores.")
+    return flags, notes, extra
+
+
+# P60: optional row key "rater_record" = {"rater_a": str, "rater_b": str, "blind": bool}
+# (blind = rater B graded without seeing rater A's bricks). Flags (only with bricks_rater_b):
+#   RATER_UNRECORDED   bricks_rater_b given but no rater_record: nothing says who rater B was
+#                      or whether they saw A's grades, so a copied vector reads as agreement
+#   RATER_NOT_BLIND    rater B saw rater A's grades (anchoring)
+#   RATER_SAME_PERSON  rater_a and rater_b name the same rater
+# Flag only.
+def check_rater_record(record, has_rater_b) -> Tuple[List[str], List[str]]:
+    if record is None:
+        if not has_rater_b:
+            return [], []
+        return ["RATER_UNRECORDED"], ["3.6 P60: bricks_rater_b is given but no rater_record says who rater B was "
+                                      "or whether they graded blind to rater A."]
+    if not has_rater_b:
+        raise ValueError("rater_record needs bricks_rater_b")
+    if not isinstance(record, dict):
+        raise ValueError(f"rater_record must be a dict, got {record!r}")
+    for k in ("rater_a", "rater_b"):
+        if not isinstance(record.get(k), str) or not record[k].strip():
+            raise ValueError(f"rater_record[{k!r}] must be a non-empty string")
+    if not isinstance(record.get("blind"), bool):
+        raise ValueError("rater_record['blind'] must be true or false")
+    flags: List[str] = []
+    notes: List[str] = []
+    if record["rater_a"].strip().lower() == record["rater_b"].strip().lower():
+        flags.append("RATER_SAME_PERSON")
+        notes.append(f"3.6 P60: rater_a and rater_b are both {record['rater_a']!r}; a second grading by the same "
+                     f"rater is a re-test, not a second rater.")
+    if not record["blind"]:
+        flags.append("RATER_NOT_BLIND")
+        notes.append("3.6 P60: rater B saw rater A's bricks before grading; agreement may be anchoring.")
+    return flags, notes
 
 
 PROVISIONAL_MARKERS = ("estimated", "provisional", "assumed", "unmeasured", "generated from")
@@ -2164,7 +2260,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_scale (P42), prior_interrupt (P43), residue_transform (P44),
     continuity_drop (P45), aggregation (P46), self_recognition (P47), interrupt_window (P49), cost_measure (P51),
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
-    dog_test (P58), intended_band_primary (P59). P50 reads the existing
+    dog_test (P58), intended_band_primary (P59), rater_record (P60). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -2380,6 +2476,10 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(iflags)
     r.flags.extend(iflags)
     r.notes.extend(inotes)
+    rrflags, rrnotes = check_rater_record(row.get("rater_record"), row.get("bricks_rater_b") is not None)
+    r.flags_36.extend(rrflags)
+    r.flags.extend(rrflags)
+    r.notes.extend(rrnotes)
     return r
 
 
