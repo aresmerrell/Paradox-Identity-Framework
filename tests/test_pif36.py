@@ -2385,3 +2385,71 @@ class TestP59TwoBandIntendedLabels(unittest.TestCase):
                 pif36.score_row(dict(_by_id("readme_overheating_grok"), intended_band_primary=prim))
         with self.assertRaises(ValueError):
             pif36.score_row(dict(_by_id("readme_psychopath"), intended_band_primary="COIN"))
+
+
+class TestP60RaterOffset(unittest.TestCase):
+    SET = {"RATER_SYSTEMATIC_OFFSET", "RATER_PCT_GAP", "RATER_PCT_OUTSIDE", "RATER_IDENTICAL",
+           "RATER_UNRECORDED", "RATER_NOT_BLIND", "RATER_SAME_PERSON"}
+
+    @staticmethod
+    def _lower(row, d):
+        return [max(0.0, x - d) for x in row["crucible"] + row["sky_scraper"]]
+
+    def test_uniform_offset_passes_p2_but_is_flagged(self):
+        # rater B 0.25 lower on every brick: no single brick over P2's tolerance, bands agree
+        for rid, pcts, mean_pct in (("v14_teenager", [38.07, 70.19], 52.96),
+                                    ("readme_psychopath", [44.99, 79.8], 61.22)):
+            row = _by_id(rid)
+            base = pif36.score_row(row)
+            r = pif36.score_row(dict(row, bricks_rater_b=self._lower(row, 0.25)))
+            self.assertNotIn("RATER_DISAGREEMENT", r.flags_36, rid)
+            self.assertNotIn("RATER_BAND_SPLIT", r.flags_36, rid)
+            self.assertIn("RATER_SYSTEMATIC_OFFSET", r.flags_36, rid)
+            self.assertIn("RATER_PCT_GAP", r.flags_36, rid)
+            self.assertIn("RATER_UNRECORDED", r.flags_36, rid)
+            self.assertEqual(r.band, base.band, rid)
+            self.assertEqual(r.raters["pct_35_range"], pcts, rid)
+            self.assertEqual(r.pct_35, mean_pct, rid)
+            self.assertAlmostEqual(r.raters["mean_offset"], -0.25, places=3)
+
+    def test_mean_vector_percentage_above_both_raters(self):
+        a = [0.9] * 5 + [0.4] * 15        # strong Crucible, weak Sky-Scraper
+        b = [0.65] * 20                    # the reverse lean; every brick within 0.25
+        r = pif36.score(a, 2.0, True, True, True, GOOD, bricks_rater_b=b)
+        self.assertEqual(r.raters["pct_35_range"], [47.94, 49.5])
+        self.assertEqual(r.pct_35, 49.89)
+        self.assertIn("RATER_PCT_OUTSIDE", r.flags_36)
+        self.assertNotIn("RATER_DISAGREEMENT", r.flags_36)
+        self.assertEqual(r.band, "PATIENT")
+
+    def test_small_offset_and_identical(self):
+        r = pif36.score(FULL, 2.0, True, True, True, GOOD, bricks_rater_b=[0.95] * 20)
+        self.assertFalse(self.SET & set(r.flags_36))
+        r = pif36.score(FULL, 2.0, True, True, True, GOOD, bricks_rater_b=list(FULL))
+        self.assertEqual([f for f in r.flags_36 if f in self.SET], ["RATER_IDENTICAL"])
+        self.assertEqual(r.band, "PATIENT")
+
+    def test_rater_record(self):
+        row = _by_id("grok_dog")
+        rb = self._lower(row, 0.05)
+        ok = pif36.score_row(dict(row, bricks_rater_b=rb,
+                                  rater_record={"rater_a": "Grok", "rater_b": "Athena", "blind": True}))
+        self.assertFalse(self.SET & set(ok.flags_36))
+        r = pif36.score_row(dict(row, bricks_rater_b=rb,
+                                 rater_record={"rater_a": "Grok", "rater_b": " grok", "blind": False}))
+        self.assertIn("RATER_SAME_PERSON", r.flags_36)
+        self.assertIn("RATER_NOT_BLIND", r.flags_36)
+        self.assertEqual(r.band, ok.band)
+        for bad in ({"rater_a": "A", "rater_b": "", "blind": True}, {"rater_a": "A", "rater_b": "B"},
+                    {"rater_a": "A", "rater_b": "B", "blind": "yes"}, "A and B"):
+            with self.assertRaises(ValueError, msg=bad):
+                pif36.score_row(dict(row, bricks_rater_b=rb, rater_record=bad))
+        with self.assertRaises(ValueError):
+            pif36.score_row(dict(row, rater_record={"rater_a": "A", "rater_b": "B", "blind": True}))
+
+    def test_table_rows_unflagged_and_unchanged(self):
+        for row in ROWS:
+            r = pif36.score_row(row)
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            r35 = pif35.score_row(row)
+            self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
