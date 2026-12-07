@@ -441,6 +441,24 @@ class TestSpeciesTable(unittest.TestCase):
         self.assertEqual(void.band, "COIN")
         self.assertIn("RULE4_FAIL", void.flags)
 
+    def test_uniform_grade_shift_and_brick_mean_percentages(self):
+        # 3.5 behaviour pinned (P60): every brick 0.25 lower keeps the band but moves the percentage ~32-35
+        # points; the percentage of averaged bricks can lie above both raters' own percentages
+        for rid, band, pcts in (("v14_teenager", "PATIENT", (70.19, 38.07)), ("readme_psychopath", "COIN", (79.8, 44.99))):
+            row = next(r for r in TABLE["rows"] if r["id"] == rid)
+            low = dict(row, crucible=[max(0.0, x - 0.25) for x in row["crucible"]],
+                       sky_scraper=[max(0.0, x - 0.25) for x in row["sky_scraper"]])
+            r, rl = pif35.score_row(row), pif35.score_row(low)
+            self.assertEqual((r.band, rl.band), (band, band), rid)
+            self.assertEqual((r.pct_35, rl.pct_35), pcts, rid)
+        good = pif35.residue_series_from_curve(0.8, 0.6)
+        a = [0.9] * 5 + [0.4] * 15
+        b = [0.65] * 20
+        mean = [(x + y) / 2 for x, y in zip(a, b)]
+        pa, pb, pm = (pif35.score(v, 2.0, True, True, True, good).pct_35 for v in (a, b, mean))
+        self.assertEqual((pa, pb, pm), (49.5, 47.94, 49.89))
+        self.assertGreater(pm, max(pa, pb))
+
     def test_two_band_labels_cannot_miss_on_residue(self):
         # 3.5 behaviour pinned (P59): a two-band intended label matches either band; for the 5 table rows
         # that carry one, no residue reading (delta_0 0..1 or none) gives the excluded band
