@@ -741,6 +741,7 @@ class PIF36Result:
     row_role: Optional[str] = None                     # P20 (species-table rows only)
     evidence_class: Optional[dict] = None              # P11 (species-table rows only)
     pct_35_display: str = ""                           # P16 (display only; pct_35 itself unchanged)
+    cost_lines: dict = field(default_factory=dict)     # P61 (costable-self rows only; informational)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -985,6 +986,15 @@ def _score_one(bricks, cost_ratio, protects_continuity, costable_self, interrupt
         flags36.append("THRESHOLD_ADJACENT")
         notes.append("3.6 P5: a gate value sits within its margin of a threshold; small measurement error could change the band.")
 
+    # P61: the real PATIENT / EMPTY cost-ratio lines (informational; never changes the band).
+    lines = {}
+    if costable_self:
+        mult = (1.0 if protects_continuity else w_np) * (FREE_COPY_TS_FACTOR ** (int(bool(free_copy)) + int(bool(free_reset))))
+        lines = cost_lines(c, mult, protects_continuity, cost_ratio)
+        cl_flags, cl_notes = check_cost_lines(lines, cost_ratio, ts, protects_continuity, c)
+        flags36.extend(cl_flags)
+        notes.extend(cl_notes)
+
     # P18: one-line sensitivity notes for the two open constants.
     sensitivity = {}
     if _sensitivity:
@@ -1023,6 +1033,7 @@ def _score_one(bricks, cost_ratio, protects_continuity, costable_self, interrupt
         # P16 (pending Jarrod's OK): on the no-body COIN path TS is ~0, so the percentage is
         # always ~0% and means nothing; show "n/a" instead. Display only.
         pct_35_display=("n/a (no-body COIN)" if (not costable_self and band == "COIN") else f"{round(pct_35, 2):.2f}%"),
+        cost_lines=lines,
     )
 
 
@@ -1093,6 +1104,102 @@ def score(
     r.flags.extend(pflags)
     r.notes.extend(pnotes)
     return r
+
+
+# ---------------------------------------------------------------------------
+# P61: the stated TS >= 0.5 PATIENT gate never binds on its own; the real
+# PATIENT cost line moves with the Crucible and is never reported
+# ---------------------------------------------------------------------------
+# C_adj = C * TS (psi = 1 - TS) and C <= 5, so C_adj >= 2.5 already implies TS >= 0.5:
+# the TS gate can only bind together with the C_adj gate, at C = 5 exactly. For every
+# C < 5 the cost ratio a protector needs for PATIENT is where g(r) = 2.5 / C, not the
+# documented r ~ 1.235 (TS 0.5): grok_dog (C 4.3) needs ~1.256, C 3.0 needs ~1.334,
+# C 2.72 sits at the 1.4 knee, C 2.6 needs ~1.605 (past the knee g is flat, so a 0.1
+# drop in C costs 0.2 in cost ratio), C 2.5 needs 1.8, and below C 2.5 no cost ratio
+# reaches PATIENT. The EMPTY line (C_adj < 0.75) moves the same way. A row that clears
+# TS 0.5 but sits under its own line is reported "PATIENT blocked by C_adj", which reads
+# as a Crucible shortfall when it is a cost shortfall. Result gains `cost_lines`:
+#   patient_line   lowest cost ratio giving C_adj >= 2.5 and TS >= 0.5 (None: unreachable
+#                  at this C, or not protecting continuity)
+#   patient_gate   "c_adj" (C < 5), "ts and c_adj" (C = 5), "unreachable", "not protecting"
+#   empty_line     lowest cost ratio giving C_adj >= 0.75 (None: unreachable)
+#   minus_patient_line / minus_empty_line   cost_ratio minus each line
+# Flags (costable self only):
+#   COST_BELOW_PATIENT_LINE  protector clears the stated TS 0.5 gate but its cost ratio is
+#                            below its own PATIENT line (the C_adj blocker is a cost blocker)
+#   COST_LINE_ADJACENT       cost ratio within COST_LINE_ADJACENT_R of its PATIENT or EMPTY line
+#   PATIENT_LINE_PAST_KNEE   info: the PATIENT line lies past the 1.4 knee (2.5 <= C < ~2.72),
+#                            where g is nearly flat and small grading changes move it a lot
+# Flag only: band and percentage do not change.
+COST_LINE_ADJACENT_R = 0.03
+COST_LINE_TOL = 1e-6
+
+
+def inverse_cost_signal(target: float) -> Optional[float]:
+    """P61: lowest cost ratio r with cost_signal(r) >= target (None if target > 1)."""
+    if target <= 0.0:
+        return 0.0
+    if target > 1.0 + 1e-12:
+        return None
+    lo, hi = pif35.COST_RATIO_FLAT, pif35.COST_RATIO_FULL
+    for _ in range(200):
+        mid = (lo + hi) / 2.0
+        if cost_signal(mid) >= target:
+            hi = mid
+        else:
+            lo = mid
+    return hi
+
+
+def cost_lines(c: float, mult: float, protects_continuity: bool, cost_ratio: float) -> dict:
+    """P61: the cost-ratio lines that actually decide PATIENT and EMPTY at this Crucible.
+
+    mult is TS / g(r) (1 for a protector, the not-protecting weight otherwise, times the
+    P3 free-copy/reset factors)."""
+    eff = c * mult
+    empty = inverse_cost_signal(C_ADJ_EMPTY_MAX / eff) if eff > 0 else None
+    if not protects_continuity:
+        patient, gate = None, "not protecting"
+    elif eff <= 0 or C_ADJ_PATIENT_MIN / eff > 1.0 + 1e-12:
+        patient, gate = None, "unreachable"
+    else:
+        need = max(TS_PATIENT_MIN / mult, C_ADJ_PATIENT_MIN / eff)
+        patient = inverse_cost_signal(need)
+        gate = "ts and c_adj" if c >= 5.0 - 1e-9 else "c_adj"
+        if TS_PATIENT_MIN / mult > C_ADJ_PATIENT_MIN / eff + 1e-12:
+            gate = "ts"   # unreachable in 3.5 (C <= 5); kept for completeness
+    out = {"patient_line": None if patient is None else round(patient, 4), "patient_gate": gate,
+           "empty_line": None if empty is None else round(empty, 4)}
+    if patient is not None:
+        out["minus_patient_line"] = round(cost_ratio - patient, 4)
+    if empty is not None:
+        out["minus_empty_line"] = round(cost_ratio - empty, 4)
+    return out
+
+
+def check_cost_lines(lines, cost_ratio, ts, protects_continuity, c) -> Tuple[List[str], List[str]]:
+    """P61: return (flags, notes) for a costable-self result's cost lines."""
+    flags: List[str] = []
+    notes: List[str] = []
+    pl, el = lines.get("patient_line"), lines.get("empty_line")
+    if protects_continuity and pl is not None and ts >= TS_PATIENT_MIN and cost_ratio < pl - COST_LINE_TOL:
+        flags.append("COST_BELOW_PATIENT_LINE")
+        notes.append(f"3.6 P61: TS {ts:.4f} clears the stated {TS_PATIENT_MIN} gate, but at C = {c:g} the cost ratio "
+                     f"PATIENT needs is {pl} (g(r) = {C_ADJ_PATIENT_MIN}/C), not ~1.235; cost ratio {cost_ratio} is "
+                     f"{round(pl - cost_ratio, 4)} short. The 'C_adj < {C_ADJ_PATIENT_MIN}' blocker here is a cost "
+                     "shortfall as much as a Crucible one. Flag only: band unchanged.")
+    near = [(n, v) for n, v in (("PATIENT", pl), ("EMPTY", el))
+            if v is not None and abs(cost_ratio - v) <= COST_LINE_ADJACENT_R + COST_LINE_TOL]
+    if near:
+        flags.append("COST_LINE_ADJACENT")
+        notes.append("3.6 P61: cost ratio " + str(cost_ratio) + " is within " + str(COST_LINE_ADJACENT_R)
+                     + " of its own " + ", ".join(f"{n} line {v}" for n, v in near)
+                     + " at C = " + f"{c:g}" + "; a small cost-measurement error could change the band. Flag only.")
+    if protects_continuity and pl is not None and pl > pif35.COST_RATIO_KNEE + COST_LINE_TOL:
+        flags.append("PATIENT_LINE_PAST_KNEE")
+        notes.append(f"3.6 P61: at C = {c:g} the PATIENT cost line is {pl}, past the {pif35.COST_RATIO_KNEE} knee "
+                     "where g is nearly flat; a small change in the Crucible grades moves this line a long way. Info only.")
+    return flags, notes
 
 
 # ---------------------------------------------------------------------------
