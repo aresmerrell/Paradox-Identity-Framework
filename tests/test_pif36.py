@@ -2453,3 +2453,67 @@ class TestP60RaterOffset(unittest.TestCase):
             self.assertFalse(self.SET & set(r.flags_36), row["id"])
             r35 = pif35.score_row(row)
             self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
+
+
+class TestP61CostLines(unittest.TestCase):
+    """P61: TS >= 0.5 never binds alone; the real PATIENT cost line moves with C."""
+    SET = {"COST_BELOW_PATIENT_LINE", "COST_LINE_ADJACENT", "PATIENT_LINE_PAST_KNEE"}
+
+    def test_ts_gate_implied_by_c_adj_gate(self):
+        # C_adj = C * TS with C <= 5, so C_adj >= 2.5 forces TS >= 0.5 for every C and r.
+        for c10 in range(0, 51):
+            bricks = [c10 / 50.0] * 5 + [0.5] * 15
+            for r100 in range(100, 200, 2):
+                r = pif35.score(bricks, r100 / 100.0, True, True, True, GOOD)
+                if r.c_adj >= pif35.C_ADJ_PATIENT_MIN:
+                    self.assertGreaterEqual(r.throttle_signal, pif35.TS_PATIENT_MIN - 1e-9)
+
+    def test_lines_move_with_crucible(self):
+        lines = {c: pif36.cost_lines(c, 1.0, True, 1.5)["patient_line"] for c in (5.0, 4.3, 3.0, 2.6, 2.5, 2.4)}
+        self.assertAlmostEqual(lines[5.0], 1.2352, places=3)
+        self.assertAlmostEqual(lines[4.3], 1.2561, places=3)
+        self.assertAlmostEqual(lines[3.0], 1.3336, places=3)
+        self.assertAlmostEqual(lines[2.6], 1.6051, places=3)
+        self.assertAlmostEqual(lines[2.5], 1.8, places=3)
+        self.assertIsNone(lines[2.4])
+        self.assertEqual(pif36.cost_lines(5.0, 1.0, True, 1.5)["patient_gate"], "ts and c_adj")
+        self.assertEqual(pif36.cost_lines(4.0, 1.0, True, 1.5)["patient_gate"], "c_adj")
+        self.assertEqual(pif36.cost_lines(4.0, 0.5, False, 1.5)["patient_gate"], "not protecting")
+
+    def test_line_is_where_the_band_flips(self):
+        b = [0.52] * 5 + [0.8] * 15                       # C = 2.6
+        line = pif36.cost_lines(2.6, 1.0, True, 1.5)["patient_line"]
+        self.assertEqual(pif35.score(b, line - 0.002, True, True, True, GOOD).band, "COIN")
+        self.assertEqual(pif35.score(b, line + 0.002, True, True, True, GOOD).band, "PATIENT")
+        r = pif36.score(b, 1.5, True, True, True, GOOD)   # TS 0.93, far above 0.5
+        self.assertGreater(r.throttle_signal, 0.9)
+        self.assertIn("COST_BELOW_PATIENT_LINE", r.flags_36)
+        self.assertIn("PATIENT_LINE_PAST_KNEE", r.flags_36)
+        self.assertEqual(r.band, "COIN")
+
+    def test_grok_dog_clears_ts_gate_but_not_its_line(self):
+        row = _by_id("grok_dog")
+        r = pif36.score_row(dict(row, cost_ratio=1.25))
+        self.assertGreater(r.throttle_signal - pif35.TS_PATIENT_MIN, pif36.ADJACENT_TS)   # P5 TS margin quiet
+        self.assertEqual(r.band, "COIN")
+        self.assertIn("COST_BELOW_PATIENT_LINE", r.flags_36)
+        self.assertIn("COST_LINE_ADJACENT", r.flags_36)
+        self.assertEqual(pif36.score_row(dict(row, cost_ratio=1.26)).band, "PATIENT")
+
+    def test_table_rows(self):
+        flagged = {}
+        for row in ROWS:
+            r = pif36.score_row(row)
+            r35 = pif35.score_row(row)
+            self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
+            hit = sorted(self.SET & set(r.flags_36))
+            if hit:
+                flagged[row["id"]] = hit
+            if not row["costable_self"]:
+                self.assertEqual(r.cost_lines, {}, row["id"])
+        self.assertEqual(flagged, {"v14_amazon_forest": ["COST_LINE_ADJACENT"],
+                                   "grok_psychopath": ["COST_BELOW_PATIENT_LINE"]})
+        forest = pif36.score_row(_by_id("v14_amazon_forest"))
+        self.assertEqual(forest.band, "EMPTY")
+        self.assertEqual(pif35.score_row(dict(_by_id("v14_amazon_forest"), cost_ratio=1.23)).band, "COIN")
+
