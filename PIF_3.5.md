@@ -31,6 +31,7 @@ v2.0 README order: **Crucible = bricks 1–5** (1 embodiment, 2 minimal self, 3 
    - C_adj ≥ 2.5
    - a VALID residue fit with Δ₀ ≥ 0.65
    - for post-loss rows, Dog Test Rule 4
+   - The TS ≥ 0.5 line never decides a band on its own: C_adj = C·TS and C is at most 5, so C_adj ≥ 2.5 already implies TS ≥ 0.5 (the two lines meet only at C = 5). The cost ratio a protector needs for PATIENT is therefore where g(r) = 2.5 / C, not always r ≈ 1.235: 1.235 at C = 5, 1.256 for `grok_dog` (C 4.3), 1.334 at C 3.0, 1.4 at C ≈ 2.72, 1.605 at C 2.6, 1.8 at C 2.5, and no cost ratio at all below C 2.5. `grok_dog` at cost ratio 1.25 has TS 0.558, above the 0.5 line, and is COIN (21.53%, blocked by C_adj 2.399); at 1.26 it is PATIENT (23.25%). The EMPTY line (C_adj < 0.75) moves the same way, at g(r) = 0.75 / C. See P61 in `PIF_3.6_PATCHES.md`.
 6. **Residue is fitted from a time series in hours.** Δ(t) = Δ₀·e^(−λt), using a least-squares fit over the (t_hours, residue) samples. Residue is never read at one arbitrary t. Banding uses the fitted Δ₀ and half-life (ln 2/λ).
    - ≥ 3 samples over a non-zero span are required, otherwise the result is INSUFFICIENT.
    - λ < 0.001/h (half-life over about 29 days) is **FROZEN** (scripted flag) and rejected.
