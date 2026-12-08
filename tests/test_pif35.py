@@ -476,6 +476,28 @@ class TestSpeciesTable(unittest.TestCase):
         bee = next(r for r in two if r["id"] == "v14_single_bee")
         self.assertLess(pif35.score_row(bee).c_adj, 2.5)
 
+    def test_ts_gate_implied_by_c_adj_gate_and_cost_line_moves_with_crucible(self):
+        # 3.5 behaviour pinned (P61): C_adj = C * TS with C <= 5, so C_adj >= 2.5 implies TS >= 0.5;
+        # the PATIENT cost line is where g(r) = 2.5 / C
+        good = pif35.residue_series_from_curve(0.8, 0.6)
+        for c10 in range(0, 51):
+            bricks = [c10 / 50.0] * 5 + [0.5] * 15
+            for r100 in range(100, 200, 2):
+                r = pif35.score(bricks, r100 / 100.0, True, True, True, good)
+                if r.c_adj >= pif35.C_ADJ_PATIENT_MIN:
+                    self.assertGreaterEqual(r.throttle_signal, pif35.TS_PATIENT_MIN - 1e-9)
+        dog = next(r for r in TABLE["rows"] if r["id"] == "grok_dog")
+        at125 = pif35.score_row(dict(dog, cost_ratio=1.25))
+        self.assertEqual((at125.band, at125.throttle_signal, at125.c_adj, at125.pct_35), ("COIN", 0.5579, 2.399, 21.53))
+        at126 = pif35.score_row(dict(dog, cost_ratio=1.26))
+        self.assertEqual((at126.band, at126.pct_35), ("PATIENT", 23.25))
+        for c, line in ((5.0, 1.235), (3.0, 1.334), (2.6, 1.605)):
+            bricks = [c / 5] * 5 + [0.8] * 15
+            self.assertEqual(pif35.score(bricks, line - 0.003, True, True, True, good).band, "COIN", c)
+            self.assertEqual(pif35.score(bricks, line + 0.003, True, True, True, good).band, "PATIENT", c)
+        low = [0.48] * 5 + [1.0] * 15     # C 2.4: no cost ratio reaches PATIENT
+        self.assertEqual(pif35.score(low, 10.0, True, True, True, good).band, "COIN")
+
 
 if __name__ == "__main__":
     unittest.main()
