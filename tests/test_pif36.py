@@ -2517,3 +2517,42 @@ class TestP61CostLines(unittest.TestCase):
         self.assertEqual(forest.band, "EMPTY")
         self.assertEqual(pif35.score_row(dict(_by_id("v14_amazon_forest"), cost_ratio=1.23)).band, "COIN")
 
+
+
+class TestP62YesNoInputs(unittest.TestCase):
+    """P62: text such as "false" was read as True by 3.5; 3.6 rejects non-boolean yes/no inputs."""
+
+    def test_35_reads_text_false_as_true(self):
+        dog = _by_id("grok_dog")
+        nb = _by_id("v21_interrupt_messy_no_body")
+        self.assertEqual(pif35.score_row(dict(dog, protects_continuity=False)).band, "COIN")
+        self.assertEqual(pif35.score_row(dict(dog, protects_continuity="false")).band, "PATIENT")
+        self.assertEqual(pif35.score_row(nb).band, "COIN")
+        self.assertEqual(pif35.score_row(dict(nb, costable_self="false")).band, "EMPTY")
+
+    def test_36_rejects_non_boolean(self):
+        dog = _by_id("grok_dog")
+        for key in ("protects_continuity", "costable_self", "interrupt_evidence"):
+            for v in ("false", "no", "0", "true", 1, 0):
+                with self.assertRaises(ValueError, msg=(key, v)):
+                    pif36.score_row(dict(dog, **{key: v}))
+        for key in ("protects_continuity", "costable_self"):
+            with self.assertRaises(ValueError):
+                pif36.score_row(dict(dog, **{key: None}))
+        with self.assertRaises(ValueError):
+            pif36.score(_by_id("grok_dog")["crucible"] + _by_id("grok_dog")["sky_scraper"], 1.5, True, True, free_copy="no")
+
+    def test_36_rejects_boolean_or_text_bricks(self):
+        dog = _by_id("grok_dog")
+        b = dog["crucible"] + dog["sky_scraper"]
+        self.assertEqual(pif35.score([True] + b[1:], 1.5, True, True).c, pif35.score([1.0] + b[1:], 1.5, True, True).c)
+        for bad in (True, False, "0.5"):
+            with self.assertRaises(ValueError):
+                pif36.score([bad] + b[1:], 1.5, True, True)
+
+    def test_optional_none_still_reads_false_and_table_unchanged(self):
+        nb = _by_id("v21_interrupt_messy_no_body")
+        self.assertEqual(pif36.score_row(dict(nb, interrupt_evidence=None)).band, "EMPTY")
+        for row in ROWS:
+            r, r35 = pif36.score_row(row), pif35.score_row(row)
+            self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
