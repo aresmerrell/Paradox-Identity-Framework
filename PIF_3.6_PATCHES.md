@@ -90,6 +90,7 @@ Per Grok's review of the patch list (Oct 28 2026), agreed by Athena. Jarrod sets
 | P59 | A two-band intended label (`COIN/PATIENT`, `EMPTY/COIN`) passes the self-check for two of the three bands, and for all 5 table rows that carry one, no residue reading can make it miss: overheating Grok (both rows) passes for every Δ₀ from 0 to 1, the bees' `EMPTY/COIN` excludes only PATIENT, which their C_adj < 2.5 already rules out, and a scorer that always says COIN passes all 5 | Small (decision recorded) | Flags patched on pif-3.6-draft (band unchanged); single-primary-band / pre-registered-alternative rule recorded — for Jarrod's review |
 | P60 | P2's two-rater check looks only at single bricks (> 0.25) and at a band split, so a second rater who grades every brick up to 0.25 lower passes with no rater flag even when the two raters' own percentages are 30+ points apart (`v14_teenager` 70.19% vs 38.07%, `readme_psychopath` 79.8% vs 44.99%, both still one band); only the mean-vector percentage is shown, and it can sit above both raters' own; nothing records who rater B was or whether they saw rater A's grades | Small (decision recorded) | Flags patched on pif-3.6-draft (band and percentage unchanged); blind named second rater / report-the-range rule recorded — for Jarrod's review |
 | P61 | The stated TS ≥ 0.5 PATIENT gate never binds on its own (C_adj = C·TS with C ≤ 5, so C_adj ≥ 2.5 already forces TS ≥ 0.5); the cost ratio PATIENT really needs is where g(r) = 2.5/C and moves with the Crucible (1.235 at C 5, 1.256 `grok_dog`, 1.334 at C 3, 1.605 at C 2.6, 1.8 at C 2.5, unreachable below), and nothing reports it: `grok_dog` at 1.25 clears TS 0.5 by 0.058 (P5 quiet on TS) yet is COIN, PATIENT at 1.26 | Small (decision recorded) | Flags patched on pif-3.6-draft (band unchanged); drop/restate the TS gate and report the cost line recorded — for Jarrod's review |
+| P62 | The yes/no inputs `protects_continuity` and `costable_self` accept any value: the text "false" (or "no", "0") is read as yes, a null value as no, and bricks given as true/false score as 1/0, all with no error (`grok_dog` as a non-protector stays PATIENT; `v21_interrupt_messy_no_body` COIN → EMPTY) | Small | Patched on pif-3.6-draft (rejects bad inputs; every table row unchanged) |
 
 ---
 
@@ -653,6 +654,15 @@ Per Grok's review of the patch list (Oct 28 2026), agreed by Athena. Jarrod sets
 - **Size:** Small (patched as flags), with a gate / docs decision recorded.
 - **Status:** Flags patched on pif-3.6-draft. Drop-or-restate the TS gate and report-the-cost-line rule recorded — for Jarrod's review.
 - **Source:** Athena audit, Dec 7 2026.
+
+## P62. The yes/no inputs accept any value: the text "false" is read as yes
+- **Problem:** 3.5 reads `protects_continuity` and `costable_self` with Python truthiness and never checks their type. A row written by hand or exported from a spreadsheet with the text `"false"`, `"no"` or `"0"` is scored as **true**; a `null` value is scored as false; and a brick given as `true` / `false` is scored as 1 / 0. None of these raises an error or a flag (checked Dec 8 2026 with `pif35.py` / `pif36.py`): `grok_dog` entered as a non-protector with `protects_continuity: "false"` stays **PATIENT** 39.81% (with a real `false` it is COIN); `v21_interrupt_messy_no_body` with `costable_self: "false"` is sent down the costable-self path and drops **COIN → EMPTY** (0%). 3.6 already checked `interrupt_evidence` this way, but only on the costable-self path (P50), so a no-body row with `interrupt_evidence: "false"` was still read as true.
+- **Why it matters:** These two flags carry more weight than any brick (P13): one decides whether PATIENT is possible at all, the other halves TS. A spelling of "no" that the scorer quietly reads as "yes" flips the band in either direction, and the printed result looks normal. It is the same silent-input problem as P15, on the inputs that matter most.
+- **Proposed fix:** *Small (done):* `pif36.check_yes_no_inputs`, run on every 3.6 score. `protects_continuity` and `costable_self` must be real `true` / `false`; `interrupt_evidence`, `free_copy` and `free_reset` must be `true` / `false` or missing (missing still reads as false, as in 3.5); every brick must be a number, not `true` / `false` or text. Anything else raises `ValueError` naming the input and what 3.5 would have read it as. Input validation only: valid inputs score exactly as before, and every row of `species_table_v35.json` is unchanged.
+- **Overlaps:** P13 (no pass conditions for the yes/no inputs), P15 (bad inputs accepted silently), P50 (interrupt_evidence checked on the costable path only).
+- **Size:** Small.
+- **Status:** Patched on pif-3.6-draft.
+- **Source:** Athena audit, Dec 8 2026.
 
 ---
 
