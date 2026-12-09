@@ -762,6 +762,29 @@ def _validate(cost_ratio, residue_series, residue_probe):
     return clamped
 
 
+# --- P62: yes/no inputs accept any value; the text "false" counts as yes -------------
+# 3.5 reads protects_continuity and costable_self with Python truthiness, so a JSON
+# string "false" / "no" / "0" (or any non-empty text) is scored as True, and a missing
+# or null value as False, with no error. Bricks given as true/false are scored as 1/0.
+# 3.6 rejects these loudly (input validation, like P15); valid inputs score unchanged.
+YES_NO_STRICT = ("protects_continuity", "costable_self")
+YES_NO_OPTIONAL = ("interrupt_evidence", "free_copy", "free_reset")   # None/missing reads as false
+
+
+def check_yes_no_inputs(bricks, **flags) -> None:
+    """P62: raise ValueError unless every yes/no input is a real boolean and every brick
+    is a real number (not true/false, not text)."""
+    for name, v in flags.items():
+        if isinstance(v, bool):
+            continue
+        if v is None and name in YES_NO_OPTIONAL:
+            continue
+        raise ValueError(f"{name} must be true or false, got {v!r} (3.6 P62: 3.5 would read it as {bool(v)})")
+    for i, b in enumerate(bricks, 1):
+        if isinstance(b, bool) or not isinstance(b, (int, float)):
+            raise ValueError(f"brick {i} must be a number in 0..1, got {b!r} (3.6 P62)")
+
+
 def _score_one(bricks, cost_ratio, protects_continuity, costable_self, interrupt_evidence,
                residue_series, residue_context, residue_probe, free_copy, free_reset,
                retest_due, as_of, not_protecting_weight=None, pct_contradiction=None,
@@ -772,6 +795,8 @@ def _score_one(bricks, cost_ratio, protects_continuity, costable_self, interrupt
     if not 0.0 <= w_np <= 1.0:
         raise ValueError("not_protecting_weight must be in 0..1")
     clamped = _validate(cost_ratio, residue_series, residue_probe)
+    check_yes_no_inputs(bricks, protects_continuity=protects_continuity, costable_self=costable_self,
+                        interrupt_evidence=interrupt_evidence, free_copy=free_copy, free_reset=free_reset)
     c, s = pif35._check_bricks(bricks)
     m = c / 5.0
     pct_v20 = (c + s * m) / 20.0 * 100.0
