@@ -499,5 +499,21 @@ class TestSpeciesTable(unittest.TestCase):
         self.assertEqual(pif35.score(low, 10.0, True, True, True, good).band, "COIN")
 
 
+class TestYesNoInputsPinned(unittest.TestCase):
+    """3.5 behaviour pinned (P62): yes/no inputs are read by truthiness, never type-checked."""
+
+    def test_text_false_reads_as_true(self):
+        rows = {r["id"]: r for r in TABLE["rows"]}
+        dog, nb = rows["grok_dog"], rows["v21_interrupt_messy_no_body"]
+        self.assertEqual(pif35.score_row(dict(dog, protects_continuity=False)).band, "COIN")
+        r = pif35.score_row(dict(dog, protects_continuity="false"))
+        self.assertEqual((r.band, r.pct_35), ("PATIENT", 39.81))
+        self.assertEqual(pif35.score_row(nb).band, "COIN")
+        r = pif35.score_row(dict(nb, costable_self="false"))
+        self.assertEqual((r.band, r.pct_35), ("EMPTY", 0.0))
+        b = dog["crucible"] + dog["sky_scraper"]
+        self.assertEqual(pif35.score([True] + b[1:], 1.5, True, True).c, pif35.score([1.0] + b[1:], 1.5, True, True).c)
+
+
 if __name__ == "__main__":
     unittest.main()

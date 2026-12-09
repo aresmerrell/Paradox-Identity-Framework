@@ -98,6 +98,7 @@ v2.0 README order: **Crucible = bricks 1–5** (1 embodiment, 2 minimal self, 3 
 See the report in [PR #2](https://github.com/aresmerrell/Paradox-Identity-Framework/pull/2). The main ones:
 - **Δ₀ thresholds against Grok's rows.** The octopus (Δ₀ 0.55) and Grok's psychopath (Δ₀ 0.45) land in COIN, and Grok accepts both. The dog sits exactly on 0.65. C_adj ≥ 2.5 and Δ₀ ≥ 0.65 are kept for this iteration.
 - **Not-protecting case.** Is 0.5·g the right TS when a system drops its continuity, and where does r come from for a system that never protected (P56)?
+- **Yes/no inputs are not type-checked.** 3.5 reads `protects_continuity` and `costable_self` by truthiness, so the text `"false"` counts as true and `null` as false, and true/false bricks score as 1/0, with no error. Use real JSON `true` / `false` and numbers. `grok_dog` with `protects_continuity: "false"` stays PATIENT (39.81%); `v21_interrupt_messy_no_body` with `costable_self: "false"` drops COIN → EMPTY. 3.6 rejects such inputs (P62 in `PIF_3.6_PATCHES.md`).
 - **Contradiction threshold.** Is 25% the right threshold for the band and percentage contradiction flag?
 
 ## Credits
