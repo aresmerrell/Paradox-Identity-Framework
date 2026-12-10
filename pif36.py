@@ -2127,6 +2127,120 @@ def check_non_protector_cost(basis, protects_continuity, cost_ratio, result, fre
 
 
 # ---------------------------------------------------------------------------
+# P63: the cost ratio has no stated accounting window
+# ---------------------------------------------------------------------------
+# cost_ratio compares two costs, but nothing says over how long each cost was summed.
+# Protection is usually an episode (a threat, an interrupt, a task segment) inside a
+# longer stretch of ordinary activity. With the extra cost E fixed, summing over a
+# window W gives r(W) = 1 + E / (B * W): a longer window dilutes the same extra cost
+# toward "free" (1.05), a shorter one concentrates it toward full credit (1.8).
+# grok_dog (1.5, PATIENT 39.81%) read over twice the window is 1.25, COIN 21.53%;
+# over four times, 1.125, EMPTY 3.66%. v14_amazon_forest (1.2, EMPTY) over half
+# the window is 1.4, COIN.
+# Optional row key "cost_window": "unstated" or
+#   {"with_h": hours the protecting-side cost was summed over,
+#    "without_h": hours the not-protecting-side cost was summed over,
+#    "event_h": hours continuity was actually under threat / being protected (optional, <= with_h)}
+#   with_h != without_h (beyond 1%)  -> COST_WINDOW_MISMATCH: the quotient compares totals over
+#                                       unequal times; the note gives the per-hour ratio
+#                                       r * without_h / with_h and the band there.
+#   event_h < with_h (beyond 1%)     -> info flag COST_EVENT_DILUTED: the note gives the ratio over
+#                                       the event alone, 1 + (r_rate - 1) * with_h / event_h
+#                                       (all extra cost assumed inside the event), and the band there.
+#   any stated window, ratio above 1 -> the note also gives the band with the same extra cost
+#                                       summed over twice the window, 1 + (r_rate - 1) / 2.
+#   any of these bands differs       -> COST_WINDOW_BAND_SENSITIVE.
+# Flag only: the row is scored on cost_ratio as given. No species-table row has the key.
+COST_WINDOW_KEYS = ("with_h", "without_h", "event_h")
+COST_WINDOW_REL_TOL = 0.01
+
+
+def _check_cost_window(win):
+    """Validate a cost_window value; return None for "unstated", else (with_h, without_h, event_h|None)."""
+    if win == "unstated":
+        return None
+    if not isinstance(win, dict) or not {"with_h", "without_h"} <= set(win) or not set(win) <= set(COST_WINDOW_KEYS):
+        raise ValueError(f"cost_window must be \"unstated\" or {{'with_h': h, 'without_h': h, 'event_h': h (optional)}}, got {win!r}")
+    vals = {}
+    for k, v in win.items():
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0:
+            raise ValueError(f"cost_window[{k!r}] must be a finite number of hours > 0, got {v!r}")
+        vals[k] = float(v)
+    ev = vals.get("event_h")
+    if ev is not None and ev > vals["with_h"] * (1 + COST_WINDOW_REL_TOL):
+        raise ValueError(f"cost_window event_h {ev:g} h is longer than the protecting-side window with_h {vals['with_h']:g} h")
+    return vals["with_h"], vals["without_h"], ev
+
+
+def cost_window_ratios(cost_ratio, win) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+    """P63: (per-hour ratio when the two windows differ, event-only ratio when the event is shorter,
+    ratio over twice the window).
+
+    Each is None when it does not apply. The event and doubled-window ratios are computed from
+    the per-hour ratio (or cost_ratio when the windows match) and only when that ratio is above 1."""
+    w = _check_cost_window(win)
+    if w is None:
+        return None, None, None
+    with_h, without_h, ev = w
+    r = float(cost_ratio)
+    rate = None
+    if abs(with_h - without_h) > COST_WINDOW_REL_TOL * max(with_h, without_h):
+        rate = r * without_h / with_h
+    base = rate if rate is not None else r
+    event = None
+    if ev is not None and ev < with_h * (1 - COST_WINDOW_REL_TOL) and base > 1.0:
+        event = 1.0 + (base - 1.0) * with_h / ev
+    doubled = 1.0 + (base - 1.0) / 2.0 if base > 1.0 else None
+    return rate, event, doubled
+
+
+def check_cost_window(win, cost_ratio, result, rate_result=None, event_result=None,
+                      doubled_result=None) -> Tuple[List[str], List[str]]:
+    """P63: return (flags, notes) on the window the cost ratio was summed over.
+
+    `rate_result` / `event_result` / `doubled_result` are the row scored at the per-hour,
+    event-only and twice-the-window ratios from `cost_window_ratios` (None when not applicable)."""
+    if win is None:
+        return [], []
+    w = _check_cost_window(win)
+    if w is None:
+        return [], [f"3.6 P63: the window cost ratio {float(cost_ratio):g} was summed over is unstated; the same "
+                    "extra cost reads lower over a longer window and higher over a shorter one."]
+    with_h, without_h, ev = w
+    rate, event, doubled = cost_window_ratios(cost_ratio, win)
+    flags: List[str] = []
+    notes: List[str] = []
+    sensitive = False
+    if rate is not None:
+        if rate_result is None:
+            raise ValueError("check_cost_window needs rate_result when the two windows differ")
+        flags.append("COST_WINDOW_MISMATCH")
+        notes.append(f"3.6 P63: the protecting-side cost was summed over {with_h:g} h and the other over {without_h:g} h, "
+                     f"so cost_ratio {float(cost_ratio):g} compares totals over unequal times. Per hour the ratio is "
+                     f"{rate:.4g}: {rate_result.band} (TS {rate_result.throttle_signal:g}, {rate_result.pct_35:.2f}%; "
+                     f"as given {result.band}, TS {result.throttle_signal:g}).")
+        sensitive |= rate_result.band != result.band
+    if event is not None:
+        if event_result is None:
+            raise ValueError("check_cost_window needs event_result when the event is shorter than the window")
+        flags.append("COST_EVENT_DILUTED")
+        notes.append(f"3.6 P63: continuity was under threat for {ev:g} h of the {with_h:g} h window. With all the extra "
+                     f"cost inside that episode, the ratio over the episode alone is {event:.4g}: {event_result.band} "
+                     f"(TS {event_result.throttle_signal:g}, {event_result.pct_35:.2f}%; as given {result.band}, "
+                     f"TS {result.throttle_signal:g}).")
+        sensitive |= event_result.band != result.band
+    if doubled is not None:
+        if doubled_result is None:
+            raise ValueError("check_cost_window needs doubled_result for a stated window with a ratio above 1")
+        notes.append(f"3.6 P63: the same extra cost summed over twice the {with_h:g} h window gives ratio {doubled:.4g}: "
+                     f"{doubled_result.band} (TS {doubled_result.throttle_signal:g}, {doubled_result.pct_35:.2f}%).")
+        sensitive |= doubled_result.band != result.band
+    if sensitive:
+        flags.append("COST_WINDOW_BAND_SENSITIVE")
+    return flags, notes
+
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -2392,7 +2506,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_scale (P42), prior_interrupt (P43), residue_transform (P44),
     continuity_drop (P45), aggregation (P46), self_recognition (P47), interrupt_window (P49), cost_measure (P51),
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
-    dog_test (P58), intended_band_primary (P59), rater_record (P60). P50 reads the existing
+    dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -2581,6 +2695,20 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(pflags)
     r.flags.extend(pflags)
     r.notes.extend(pnotes)
+    cwin = row.get("cost_window")
+    rate_res = event_res = dbl_res = None
+    if cwin is not None:
+        w_rate, w_event, w_dbl = cost_window_ratios(cr, cwin)
+        if w_rate is not None:
+            rate_res = score(**dict(kw, cost_ratio=w_rate))
+        if w_event is not None:
+            event_res = score(**dict(kw, cost_ratio=w_event))
+        if w_dbl is not None:
+            dbl_res = score(**dict(kw, cost_ratio=w_dbl))
+    wflags2, wnotes2 = check_cost_window(cwin, cr, r, rate_res, event_res, dbl_res)
+    r.flags_36.extend(wflags2)
+    r.flags.extend(wflags2)
+    r.notes.extend(wnotes2)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None

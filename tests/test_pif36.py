@@ -2556,3 +2556,90 @@ class TestP62YesNoInputs(unittest.TestCase):
         for row in ROWS:
             r, r35 = pif36.score_row(row), pif35.score_row(row)
             self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
+
+
+class TestP63CostWindow(unittest.TestCase):
+    """P63: the cost ratio has no stated accounting window; the same extra cost moves the band (flag only)."""
+
+    SET = {"COST_WINDOW_MISMATCH", "COST_EVENT_DILUTED", "COST_WINDOW_BAND_SENSITIVE"}
+    DAY = {"with_h": 24, "without_h": 24}
+
+    def test_stable_35_window_moves_band(self):
+        # extra cost fixed, window scaled by k: r = 1 + (r0 - 1) / k
+        dog = _by_id("grok_dog")
+        for k, band, pct in ((0.5, "PATIENT", 43.43), (1, "PATIENT", 39.81), (2, "COIN", 21.53), (4, "EMPTY", 3.66)):
+            r = pif35.score_row(dict(dog, cost_ratio=1 + 0.5 / k))
+            self.assertEqual((r.band, r.pct_35), (band, pct), k)
+        forest = _by_id("v14_amazon_forest")
+        self.assertEqual(pif35.score_row(forest).band, "EMPTY")
+        self.assertEqual(pif35.score_row(dict(forest, cost_ratio=1.4)).band, "COIN")
+
+    def test_ratios_helper(self):
+        self.assertEqual(pif36.cost_window_ratios(1.5, "unstated"), (None, None, None))
+        rate, event, dbl = pif36.cost_window_ratios(1.5, {"with_h": 24, "without_h": 24, "event_h": 6})
+        self.assertIsNone(rate)
+        self.assertAlmostEqual(event, 3.0)
+        self.assertAlmostEqual(dbl, 1.25)
+        rate, event, dbl = pif36.cost_window_ratios(1.5, {"with_h": 48, "without_h": 24})
+        self.assertAlmostEqual(rate, 0.75)
+        self.assertIsNone(event)
+        self.assertIsNone(dbl)  # per-hour ratio below 1: nothing to dilute
+
+    def test_doubled_window_band_sensitive(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_window=self.DAY))
+        self.assertEqual((r.band, r.pct_35), ("PATIENT", 39.81))  # flag only
+        self.assertEqual(r.flags_36.count("COST_WINDOW_BAND_SENSITIVE"), 1)
+        self.assertNotIn("COST_WINDOW_MISMATCH", r.flags_36)
+        self.assertNotIn("COST_EVENT_DILUTED", r.flags_36)
+        self.assertTrue(any("3.6 P63" in n and "1.25: COIN" in n for n in r.notes))
+        r = pif36.score_row(dict(_by_id("readme_healthy_human"), cost_window=self.DAY))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P63" in n and "1.5: PATIENT" in n for n in r.notes))
+
+    def test_event_diluted(self):
+        r = pif36.score_row(dict(_by_id("v14_amazon_forest"), cost_window=dict(self.DAY, event_h=12)))
+        self.assertEqual(r.band, "EMPTY")
+        self.assertTrue({"COST_EVENT_DILUTED", "COST_WINDOW_BAND_SENSITIVE"} <= set(r.flags_36))
+        self.assertTrue(any("episode alone is 1.4: COIN" in n for n in r.notes))
+        # event fills the window: no dilution flag
+        r = pif36.score_row(dict(_by_id("v14_amazon_forest"), cost_window=dict(self.DAY, event_h=24)))
+        self.assertNotIn("COST_EVENT_DILUTED", r.flags_36)
+
+    def test_window_mismatch(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_window={"with_h": 48, "without_h": 24}))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertTrue({"COST_WINDOW_MISMATCH", "COST_WINDOW_BAND_SENSITIVE"} <= set(r.flags_36))
+        self.assertTrue(any("Per hour the ratio is 0.75: EMPTY" in n for n in r.notes))
+        # mismatch the other way: per-hour ratio 3.0, still PATIENT, but doubling 3.0 -> 2.0 stays PATIENT
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_window={"with_h": 12, "without_h": 24}))
+        self.assertIn("COST_WINDOW_MISMATCH", r.flags_36)
+        self.assertNotIn("COST_WINDOW_BAND_SENSITIVE", r.flags_36)
+
+    def test_unstated_and_missing(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_window="unstated"))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P63" in n and "unstated" in n for n in r.notes))
+        r = pif36.score_row(_by_id("grok_dog"))
+        self.assertFalse(any("3.6 P63" in n for n in r.notes))
+
+    def test_bad_values_rejected(self):
+        bad = ("24h", 24, {}, {"with_h": 24}, {"with_h": 24, "without_h": 0}, {"with_h": 24, "without_h": -1},
+               {"with_h": 24, "without_h": True}, {"with_h": 24, "without_h": float("inf")},
+               {"with_h": 24, "without_h": 24, "event_h": 30}, {"with_h": 24, "without_h": 24, "days": 1})
+        for w in bad:
+            with self.assertRaises(ValueError, msg=repr(w)):
+                pif36.score_row(dict(_by_id("grok_dog"), cost_window=w))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            for w in (self.DAY, dict(self.DAY, event_h=2), {"with_h": 48, "without_h": 24},
+                      {"with_h": 6, "without_h": 24, "event_h": 1}, "unstated"):
+                r, r35 = pif36.score_row(dict(row, cost_window=w)), pif35.score_row(row)
+                self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), (row["id"], w))
+
+    def test_table_rows_unflagged(self):
+        for row in _rows():
+            self.assertNotIn("cost_window", row)
+            r = pif36.score_row(row)
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P63" in n for n in r.notes), row["id"])
