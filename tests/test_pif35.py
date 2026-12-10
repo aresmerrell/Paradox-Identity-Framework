@@ -515,5 +515,26 @@ class TestYesNoInputsPinned(unittest.TestCase):
         self.assertEqual(pif35.score([True] + b[1:], 1.5, True, True).c, pif35.score([1.0] + b[1:], 1.5, True, True).c)
 
 
+class TestCostWindowPinned(unittest.TestCase):
+    """3.5 behaviour pinned (P63): the cost ratio's accounting window is not recorded and can decide the band."""
+
+    def test_same_extra_cost_over_other_windows(self):
+        rows = {r["id"]: r for r in TABLE["rows"]}
+        dog, forest = rows["grok_dog"], rows["v14_amazon_forest"]
+        # extra cost fixed, window scaled by k: r = 1 + (r0 - 1) / k
+        for k, band, pct in ((0.5, "PATIENT", 43.43), (1, "PATIENT", 39.81), (2, "COIN", 21.53), (4, "EMPTY", 3.66)):
+            r = pif35.score_row(dict(dog, cost_ratio=1 + (dog["cost_ratio"] - 1) / k))
+            self.assertEqual((r.band, r.pct_35), (band, pct), k)
+        self.assertEqual(pif35.score_row(forest).band, "EMPTY")
+        r = pif35.score_row(dict(forest, cost_ratio=1 + (forest["cost_ratio"] - 1) / 0.5))
+        self.assertEqual((r.band, r.pct_35), ("COIN", 15.14))
+        # 7 of the 11 PATIENT rows leave PATIENT over four times the window
+        patient = [row for row in TABLE["rows"] if pif35.score_row(row).band == "PATIENT"]
+        moved = [row["id"] for row in patient
+                 if pif35.score_row(dict(row, cost_ratio=1 + (row["cost_ratio"] - 1) / 4)).band != "PATIENT"]
+        self.assertEqual((len(patient), len(moved)), (11, 7))
+        self.assertNotIn("cost_window", dog)  # no row records its window
+
+
 if __name__ == "__main__":
     unittest.main()
