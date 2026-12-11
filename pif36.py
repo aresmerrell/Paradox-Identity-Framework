@@ -2241,6 +2241,101 @@ def check_cost_window(win, cost_ratio, result, rate_result=None, event_result=No
 
 
 # ---------------------------------------------------------------------------
+# P64: the residue time limits are fixed clock hours for every species
+# ---------------------------------------------------------------------------
+# INSTANT (half-life < ~9 min, lambda > ln 100 /h), FROZEN (half-life > ~29 days,
+# lambda < 1e-3 /h) and Dog Test Rule 4 (>= 48 h observed, still detectable at 48 h)
+# are clock hours, set on human/dog-scale rows. Nothing records how fast the system
+# lives, so a species (or machine) that runs faster or slower than that is judged on
+# the dog's clock. grok_dog's interrupt curve run 7.7x faster (a mouse is ~5x, a summer
+# worker bee ~100x faster by lifespan) is INSTANT -> COIN; grok_dog_postloss run just
+# 1.2x faster fails Rule 4 -> COIN, and run 100x slower is FROZEN -> COIN. A system
+# whose life after the loss is shorter than 48 h can never pass Rule 4's span.
+# The table's bee, tree and forest rows carry the same lambda 0.6/h as the humans.
+# Optional row key "time_scale": "unstated" or
+#   {"pace": k (> 0; how many times faster than the human/dog scale the 3.5 limits were
+#            set on the system lives: 1 = that scale, 100 = a hundred times faster),
+#    "basis": "lifespan" | "metabolic" | "generation" | "cycle" | "other",
+#    "lifespan_h": typical life length in clock hours (optional)}
+#   pace != 1 (beyond 1%), residue series present -> the row is refitted on its own clock
+#       (each reading time x pace, i.e. in reference-scale hours); the note gives the status,
+#       half-life, Rule 4 result and band there; RESIDUE_TIMESCALE_BAND_SENSITIVE when that
+#       band differs from the row's.
+#   post-loss row with lifespan_h < 48 h -> RULE4_SPAN_EXCEEDS_LIFESPAN (Rule 4's observation
+#       span is longer than the system's life).
+# Flag only: the band does not change. No species-table row has the key.
+TIME_SCALE_KEYS = ("pace", "basis", "lifespan_h")
+TIME_SCALE_BASES = ("lifespan", "metabolic", "generation", "cycle", "other")
+TIME_SCALE_REL_TOL = 0.01
+
+
+def _check_time_scale(ts):
+    """Validate a time_scale value; return None for "unstated", else (pace, basis, lifespan_h|None)."""
+    if ts == "unstated":
+        return None
+    if not isinstance(ts, dict) or not {"pace", "basis"} <= set(ts) or not set(ts) <= set(TIME_SCALE_KEYS):
+        raise ValueError(f"time_scale must be \"unstated\" or {{'pace': k, 'basis': ..., 'lifespan_h': h (optional)}}, got {ts!r}")
+    if ts["basis"] not in TIME_SCALE_BASES:
+        raise ValueError(f"time_scale basis must be one of {TIME_SCALE_BASES}, got {ts['basis']!r}")
+    for k in ("pace", "lifespan_h"):
+        if k in ts:
+            v = ts[k]
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0:
+                raise ValueError(f"time_scale[{k!r}] must be a finite number > 0, got {v!r}")
+    life = ts.get("lifespan_h")
+    return float(ts["pace"]), ts["basis"], (float(life) if life is not None else None)
+
+
+def time_scaled_series(series, pace):
+    """P64: express residue reading times on the reference (human/dog) scale: t x pace."""
+    return [[float(t) * float(pace), y] for t, y in series]
+
+
+def time_scale_applies(ts, series) -> bool:
+    """P64: True when the row should be refitted on its own clock (stated pace != 1, series present)."""
+    w = _check_time_scale(ts) if ts is not None else None
+    return bool(w is not None and series and abs(w[0] - 1.0) > TIME_SCALE_REL_TOL)
+
+
+def check_time_scale(ts, series, context, result, scaled_result=None) -> Tuple[List[str], List[str]]:
+    """P64: return (flags, notes) on the system's own time scale versus the fixed clock-hour limits.
+
+    `scaled_result` is the row scored with reading times x pace (None when not applicable)."""
+    if ts is None:
+        return [], []
+    w = _check_time_scale(ts)
+    if w is None:
+        return [], ["3.6 P64: the system's time scale is unstated; the residue limits (INSTANT half-life "
+                    "< ~9 min, FROZEN > ~29 days, Rule 4's 48 h) are clock hours set on human/dog-scale rows."]
+    pace, basis, life = w
+    flags: List[str] = []
+    notes: List[str] = []
+    if life is not None and context == "post_loss" and life < pif35.RULE4_MIN_SPAN_H:
+        flags.append("RULE4_SPAN_EXCEEDS_LIFESPAN")
+        notes.append(f"3.6 P64: lifespan {life:g} h is shorter than Rule 4's {pif35.RULE4_MIN_SPAN_H:g} h "
+                     "post-loss observation span, so this system cannot pass Rule 4 on clock hours whatever its residue.")
+    if not series:
+        notes.append(f"3.6 P64: pace {pace:g}x the reference scale ({basis}) but there is no residue series to rescale.")
+        return flags, notes
+    if abs(pace - 1.0) <= TIME_SCALE_REL_TOL:
+        notes.append(f"3.6 P64: pace {pace:g}x ({basis}): the system runs on the reference scale the limits were set on.")
+        return flags, notes
+    if scaled_result is None:
+        raise ValueError("check_time_scale needs scaled_result when pace differs from 1")
+    res = scaled_result.residue or {}
+    r4 = res.get("rule4_pass")
+    r4_txt = "" if r4 is None else (", Rule 4 passes" if r4 else ", Rule 4 fails")
+    speed = f"{pace:g}x faster" if pace > 1 else f"{1.0 / pace:g}x slower"
+    notes.append(f"3.6 P64: the system lives {speed} than the human/dog scale "
+                 f"({basis}). On its own clock (reading times x {pace:g}) the residue is {res.get('status')}, "
+                 f"half-life {res.get('half_life_hours')} reference h{r4_txt}: {scaled_result.band} "
+                 f"(this row on clock hours: {result.band}, {(result.residue or {}).get('status')}).")
+    if scaled_result.band != result.band:
+        flags.append("RESIDUE_TIMESCALE_BAND_SENSITIVE")
+    return flags, notes
+
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -2506,7 +2601,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_scale (P42), prior_interrupt (P43), residue_transform (P44),
     continuity_drop (P45), aggregation (P46), self_recognition (P47), interrupt_window (P49), cost_measure (P51),
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
-    dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63). P50 reads the existing
+    dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -2709,6 +2804,15 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(wflags2)
     r.flags.extend(wflags2)
     r.notes.extend(wnotes2)
+    tsc = row.get("time_scale")
+    ts_res = None
+    if tsc is not None and time_scale_applies(tsc, kw["residue_series"]):
+        ts_res = score(**dict(kw, residue_series=time_scaled_series(kw["residue_series"], tsc["pace"]),
+                              residue_clock=None, residue_control_series=None, residue_event=None))
+    sflags, snotes = check_time_scale(tsc, kw["residue_series"], kw["residue_context"], r, ts_res)
+    r.flags_36.extend(sflags)
+    r.flags.extend(sflags)
+    r.notes.extend(snotes)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None
