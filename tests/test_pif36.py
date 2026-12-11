@@ -2643,3 +2643,114 @@ class TestP63CostWindow(unittest.TestCase):
             r = pif36.score_row(row)
             self.assertFalse(self.SET & set(r.flags_36), row["id"])
             self.assertFalse(any("3.6 P63" in n for n in r.notes), row["id"])
+
+
+class TestP64TimeScale(unittest.TestCase):
+    """P64: the residue time limits are fixed clock hours for every species (flag only)."""
+
+    SET = {"RESIDUE_TIMESCALE_BAND_SENSITIVE", "RULE4_SPAN_EXCEEDS_LIFESPAN"}
+
+    @staticmethod
+    def _faster(row, k):
+        """The same curve on a clock running k times faster: reading times divided by k."""
+        return dict(row, residue_series=[[t / k, y] for t, y in row["residue_series"]])
+
+    def test_stable_35_same_curve_other_pace(self):
+        dog, post = _by_id("grok_dog"), _by_id("grok_dog_postloss")
+        for k, band, status in ((1, "PATIENT", "VALID"), (5, "PATIENT", "VALID"), (7, "PATIENT", "VALID"),
+                                (7.7, "COIN", "INSTANT"), (100, "COIN", "INSTANT")):
+            r = pif35.score_row(self._faster(dog, k))
+            self.assertEqual((r.band, r.residue["status"], r.pct_35), (band, status, 39.81), k)
+        r = pif35.score_row(self._faster(_by_id("grok_baby"), 8))
+        self.assertEqual(r.band, "PATIENT")
+        r = pif35.score_row(self._faster(_by_id("grok_baby"), 10))
+        self.assertEqual((r.band, r.residue["status"]), ("COIN", "INSTANT"))
+        # post-loss: 1.2x faster fails Rule 4 (half-life 11.55 h), 50x slower passes, 100x slower is FROZEN
+        r = pif35.score_row(self._faster(post, 1.2))
+        self.assertEqual((r.band, r.residue["rule4_pass"], r.residue["half_life_hours"]), ("COIN", False, 11.5524))
+        self.assertEqual(pif35.score_row(self._faster(post, 0.02)).band, "PATIENT")
+        r = pif35.score_row(self._faster(post, 0.01))
+        self.assertEqual((r.band, r.residue["status"]), ("COIN", "FROZEN"))
+        # a post-loss life of 24 h cannot meet Rule 4's 48 h span
+        r = pif35.score_row(dict(post, residue_series=[p for p in post["residue_series"] if p[0] <= 24]))
+        self.assertEqual(r.band, "COIN")
+        self.assertIn("RULE4_FAIL", r.flags)
+        # the table's bee, tree and forest rows carry the human lambda 0.6/h
+        for rid in ("v14_single_bee", "v14_queen_bee", "v14_whole_hive", "v14_single_tree",
+                    "v14_amazon_forest", "readme_healthy_human"):
+            self.assertAlmostEqual(pif35.score_row(_by_id(rid)).residue["lambda_per_hour"], 0.6, places=3, msg=rid)
+
+    def test_scaled_series_helper(self):
+        self.assertEqual(pif36.time_scaled_series([[0, 0.5], [2, 0.25]], 10), [[0.0, 0.5], [20.0, 0.25]])
+        self.assertFalse(pif36.time_scale_applies("unstated", GOOD))
+        self.assertFalse(pif36.time_scale_applies({"pace": 1.005, "basis": "lifespan"}, GOOD))
+        self.assertFalse(pif36.time_scale_applies({"pace": 3, "basis": "lifespan"}, None))
+        self.assertTrue(pif36.time_scale_applies({"pace": 3, "basis": "lifespan"}, GOOD))
+
+    def test_fast_species_band_sensitive(self):
+        row = dict(self._faster(_by_id("grok_dog"), 100), time_scale={"pace": 100, "basis": "lifespan"})
+        r = pif36.score_row(row)
+        self.assertEqual((r.band, r.pct_35), ("COIN", 39.81))  # flag only: stays INSTANT -> COIN
+        self.assertIn("RESIDUE_TIMESCALE_BAND_SENSITIVE", r.flags_36)
+        self.assertTrue(any("3.6 P64" in n and "100x faster" in n and "VALID" in n and ": PATIENT" in n
+                            for n in r.notes))
+
+    def test_same_band_note_only(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), time_scale={"pace": 10, "basis": "lifespan"}))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P64" in n and "half-life 11.5529 reference h" in n for n in r.notes))
+        r = pif36.score_row(dict(_by_id("grok_dog"), time_scale={"pace": 1, "basis": "metabolic"}))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P64" in n and "reference scale" in n for n in r.notes))
+
+    def test_slow_species_post_loss(self):
+        r = pif36.score_row(dict(_by_id("grok_dog_postloss"), time_scale={"pace": 0.01, "basis": "lifespan"}))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertIn("RESIDUE_TIMESCALE_BAND_SENSITIVE", r.flags_36)
+        self.assertTrue(any("100x slower" in n and "INSTANT" in n and "Rule 4 fails" in n for n in r.notes))
+
+    def test_lifespan_shorter_than_rule4(self):
+        post = _by_id("grok_dog_postloss")
+        short = [p for p in post["residue_series"] if p[0] <= 24]
+        r = pif36.score_row(dict(post, residue_series=short,
+                                 time_scale={"pace": 1, "basis": "lifespan", "lifespan_h": 24}))
+        self.assertEqual(r.band, "COIN")
+        self.assertIn("RULE4_SPAN_EXCEEDS_LIFESPAN", r.flags_36)
+        # interrupt rows and long lives are not flagged
+        r = pif36.score_row(dict(_by_id("grok_dog"), time_scale={"pace": 1, "basis": "lifespan", "lifespan_h": 24}))
+        self.assertNotIn("RULE4_SPAN_EXCEEDS_LIFESPAN", r.flags_36)
+        r = pif36.score_row(dict(post, time_scale={"pace": 1, "basis": "lifespan", "lifespan_h": 105000}))
+        self.assertNotIn("RULE4_SPAN_EXCEEDS_LIFESPAN", r.flags_36)
+
+    def test_unstated_missing_and_no_series(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), time_scale="unstated"))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P64" in n and "unstated" in n for n in r.notes))
+        self.assertFalse(any("3.6 P64" in n for n in pif36.score_row(_by_id("grok_dog")).notes))
+        r = pif36.score_row(dict(_by_id("s30_positive_sacrifice"), time_scale={"pace": 5, "basis": "cycle"}))
+        self.assertTrue(any("3.6 P64" in n and "no residue series" in n for n in r.notes))
+
+    def test_bad_values_rejected(self):
+        bad = ("fast", 2, {}, {"pace": 2}, {"basis": "lifespan"}, {"pace": 0, "basis": "lifespan"},
+               {"pace": -1, "basis": "lifespan"}, {"pace": True, "basis": "lifespan"},
+               {"pace": float("nan"), "basis": "lifespan"}, {"pace": "2", "basis": "lifespan"},
+               {"pace": 2, "basis": "vibes"}, {"pace": 2, "basis": "lifespan", "lifespan_h": 0},
+               {"pace": 2, "basis": "lifespan", "days": 1})
+        for ts in bad:
+            with self.assertRaises(ValueError, msg=repr(ts)):
+                pif36.score_row(dict(_by_id("grok_dog"), time_scale=ts))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            for ts in ({"pace": 100, "basis": "lifespan"}, {"pace": 0.01, "basis": "lifespan", "lifespan_h": 10},
+                       {"pace": 3, "basis": "metabolic", "lifespan_h": 1000}, "unstated"):
+                r, r35 = pif36.score_row(dict(row, time_scale=ts)), pif35.score_row(row)
+                self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), (row["id"], ts))
+
+    def test_table_rows_unflagged(self):
+        for row in _rows():
+            self.assertNotIn("time_scale", row)
+            r = pif36.score_row(row)
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P64" in n for n in r.notes), row["id"])
