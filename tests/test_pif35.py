@@ -536,5 +536,30 @@ class TestCostWindowPinned(unittest.TestCase):
         self.assertNotIn("cost_window", dog)  # no row records its window
 
 
+class TestTimeScalePinned(unittest.TestCase):
+    """3.5 behaviour pinned (P64): the residue limits are clock hours for every system, whatever its pace of life."""
+
+    def test_same_curve_on_a_faster_or_slower_clock(self):
+        rows = {r["id"]: r for r in TABLE["rows"]}
+
+        def faster(row, k):
+            return dict(row, residue_series=[[t / k, y] for t, y in row["residue_series"]])
+
+        dog, post = rows["grok_dog"], rows["grok_dog_postloss"]
+        self.assertEqual(pif35.score_row(faster(dog, 7)).band, "PATIENT")
+        r = pif35.score_row(faster(dog, 7.7))
+        self.assertEqual((r.band, r.residue["status"]), ("COIN", "INSTANT"))
+        self.assertEqual(pif35.score_row(post).band, "PATIENT")
+        r = pif35.score_row(faster(post, 1.2))
+        self.assertEqual((r.band, r.residue["rule4_pass"]), ("COIN", False))
+        r = pif35.score_row(faster(post, 0.01))
+        self.assertEqual((r.band, r.residue["status"]), ("COIN", "FROZEN"))
+        r = pif35.score_row(dict(post, residue_series=[p for p in post["residue_series"] if p[0] <= 24]))
+        self.assertEqual(r.band, "COIN")  # a 24 h post-loss life cannot meet Rule 4's 48 h span
+        for rid in ("v14_single_bee", "v14_single_tree", "readme_healthy_human"):
+            self.assertAlmostEqual(pif35.score_row(rows[rid]).residue["lambda_per_hour"], 0.6, places=3, msg=rid)
+        self.assertNotIn("time_scale", dog)  # no row records its pace of life
+
+
 if __name__ == "__main__":
     unittest.main()
