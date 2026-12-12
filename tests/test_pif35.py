@@ -561,5 +561,40 @@ class TestTimeScalePinned(unittest.TestCase):
         self.assertNotIn("time_scale", dog)  # no row records its pace of life
 
 
+class TestProbeReactivityPinned(unittest.TestCase):
+    """3.5 behaviour pinned (P65): probe type and sampling schedule are not recorded, and a reading that
+    refreshes or erases the mark lets the schedule decide the band."""
+
+    @staticmethod
+    def _probed(d0, lam, times, x):
+        """Mark fades at lam/h between readings; each reading records it, then the probe multiplies it by 1 + x."""
+        out, m, last = [], d0, times[0]
+        for t in times:
+            m *= math.exp(-lam * (t - last))
+            last = t
+            out.append([float(t), round(m, 4)])
+            m = min(1.0, m * (1 + x))
+        return out
+
+    def test_schedule_decides_band(self):
+        post = {r["id"]: r for r in TABLE["rows"]}["grok_dog_postloss"]
+        own, sparse, q4h = [0, 1, 2, 4, 8, 24, 48, 72], [0, 24, 48, 72], list(range(0, 73, 4))
+        self.assertEqual(self._probed(0.85, 0.05, own, 0), post["residue_series"])  # inert probes = the table row
+
+        def run(lam, times, x):
+            return pif35.score_row(dict(post, residue_series=self._probed(0.85, lam, times, x)))
+
+        r = run(0.05, sparse, -0.1)  # extinction: each reading cuts the mark 10%
+        self.assertEqual((r.band, r.residue["half_life_hours"], r.residue["rule4_pass"]), ("PATIENT", 12.7441, True))
+        r = run(0.05, own, -0.1)
+        self.assertEqual((r.band, r.residue["half_life_hours"], r.residue["rule4_pass"]), ("COIN", 7.408, False))
+        self.assertEqual(run(0.08, own, 0).band, "COIN")  # lambda 0.08/h fails Rule 4 unprobed
+        r = run(0.08, sparse, 0.1)  # re-exposure: each reading adds 10%
+        self.assertEqual((r.band, r.residue["half_life_hours"]), ("COIN", 9.1177))
+        r = run(0.08, q4h, 0.1)
+        self.assertEqual((r.band, r.residue["half_life_hours"], r.residue["rule4_pass"]), ("PATIENT", 12.3399, True))
+        self.assertNotIn("residue_sampling", post)  # no row records its probe kinds or schedule
+
+
 if __name__ == "__main__":
     unittest.main()
