@@ -2336,6 +2336,84 @@ def check_time_scale(ts, series, context, result, scaled_result=None) -> Tuple[L
 
 
 # ---------------------------------------------------------------------------
+# P65: taking a residue reading can itself refresh or erase the mark (measurement reactivity)
+# ---------------------------------------------------------------------------
+# Each reading is a probe. A probe that re-presents the lost / interrupted target (cue,
+# person, task) can keep the mark alive (rehearsal, reconsolidation) or speed its fading
+# (extinction: repeated unrewarded probes), so the number and timing of readings sets the
+# fitted lambda / half-life and with it INSTANT / FROZEN / Rule 4 and the band, with every
+# reading honest. Nothing on a row records what each probe was or whether the sampling
+# schedule was fixed in advance. grok_dog_postloss's own curve (half-life 13.86 h) with
+# each probe cutting the mark 10% is PATIENT read at 0, 24, 48, 72 h but COIN (half-life
+# 7.41 h, Rule 4 fails) on the table's 8-reading schedule; a post-loss mark that fails
+# Rule 4 unprobed (lambda 0.08/h) with each probe adding 10% is COIN read at 0, 24, 48,
+# 72 h but PATIENT read every 4 h.
+# Optional row key "residue_sampling": "unstated" or
+#   {"probes": one kind per residue reading, in time order: "passive" (blind observation
+#              that does not re-present the target) | "re_exposure" (the probe re-presents
+#              the target, so it can refresh or extinguish the mark) | "unstated",
+#    "schedule_predeclared": true | false (were the number and times of readings fixed
+#              before the first reading?)}
+#   any "re_exposure" probe          -> RESIDUE_PROBE_REACTIVE
+#   schedule_predeclared false       -> RESIDUE_SAMPLING_NOT_PREDECLARED
+#   "unstated" kinds get a note only; the probe list must match the number of readings.
+# Flag only: the band does not change. No species-table row has the key.
+RESIDUE_SAMPLING_KEYS = ("probes", "schedule_predeclared")
+RESIDUE_PROBE_KINDS = ("passive", "re_exposure", "unstated")
+
+
+def _check_residue_sampling(rs, series):
+    """Validate a residue_sampling value; return None for "unstated", else (probes, predeclared)."""
+    if rs == "unstated":
+        return None
+    if not isinstance(rs, dict) or set(rs) != set(RESIDUE_SAMPLING_KEYS):
+        raise ValueError("residue_sampling must be \"unstated\" or {'probes': [kind per reading], "
+                         f"'schedule_predeclared': true|false}}, got {rs!r}")
+    probes, pre = rs["probes"], rs["schedule_predeclared"]
+    if not isinstance(probes, (list, tuple)) or not probes:
+        raise ValueError(f"residue_sampling['probes'] must be a non-empty list, got {probes!r}")
+    for k in probes:
+        if not isinstance(k, str) or k not in RESIDUE_PROBE_KINDS:
+            raise ValueError(f"residue_sampling probe kind must be one of {RESIDUE_PROBE_KINDS}, got {k!r}")
+    if not isinstance(pre, bool):
+        raise ValueError(f"residue_sampling['schedule_predeclared'] must be true or false, got {pre!r}")
+    if series and len(probes) != len(series):
+        raise ValueError(f"residue_sampling lists {len(probes)} probes for {len(series)} residue readings")
+    return list(probes), pre
+
+
+def check_residue_sampling(rs, series, result) -> Tuple[List[str], List[str]]:
+    """P65: return (flags, notes) on what each residue probe was and whether the schedule was pre-declared."""
+    if rs is None:
+        return [], []
+    w = _check_residue_sampling(rs, series)
+    if w is None:
+        return [], ["3.6 P65: the residue probes are unstated; a reading that re-presents the target can "
+                    "refresh or extinguish the mark, so the sampling schedule may set the fitted half-life."]
+    probes, pre = w
+    flags: List[str] = []
+    notes: List[str] = []
+    n = len(probes)
+    n_re, n_un = probes.count("re_exposure"), probes.count("unstated")
+    hl = (result.residue or {}).get("half_life_hours")
+    if not series:
+        notes.append(f"3.6 P65: {n} probe kinds given but there is no residue series.")
+    if n_re:
+        flags.append("RESIDUE_PROBE_REACTIVE")
+        notes.append(f"3.6 P65: {n_re} of {n} residue readings re-exposed the system to the target; each can "
+                     f"refresh or extinguish the mark, so the fitted half-life ({hl} h) and band "
+                     f"({result.band}) may reflect the sampling schedule, not the system.")
+    if n_un:
+        notes.append(f"3.6 P65: {n_un} of {n} probe kinds unstated.")
+    if not pre:
+        flags.append("RESIDUE_SAMPLING_NOT_PREDECLARED")
+        notes.append("3.6 P65: the number and times of residue readings were not fixed in advance.")
+    if not n_re and not n_un and pre:
+        notes.append(f"3.6 P65: all {n} residue readings passive, schedule pre-declared.")
+    return flags, notes
+
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -2601,7 +2679,8 @@ def score_row(row: dict) -> PIF36Result:
     residue_scale (P42), prior_interrupt (P43), residue_transform (P44),
     continuity_drop (P45), aggregation (P46), self_recognition (P47), interrupt_window (P49), cost_measure (P51),
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
-    dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64). P50 reads the existing
+    dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
+    residue_sampling (P65). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -2813,6 +2892,10 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(sflags)
     r.flags.extend(sflags)
     r.notes.extend(snotes)
+    pflags, pnotes = check_residue_sampling(row.get("residue_sampling"), kw["residue_series"], r)
+    r.flags_36.extend(pflags)
+    r.flags.extend(pflags)
+    r.notes.extend(pnotes)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None

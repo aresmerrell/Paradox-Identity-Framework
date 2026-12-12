@@ -2754,3 +2754,131 @@ class TestP64TimeScale(unittest.TestCase):
             r = pif36.score_row(row)
             self.assertFalse(self.SET & set(r.flags_36), row["id"])
             self.assertFalse(any("3.6 P64" in n for n in r.notes), row["id"])
+
+
+def _probed(d0, lam, times, x):
+    """P65 model: the mark fades at lam/h between readings; each reading records the mark, then the
+    probe multiplies it by (1 + x) (x > 0 re-exposure refreshes it, x < 0 extinction cuts it; capped at 1)."""
+    out, m, last = [], d0, times[0]
+    for t in times:
+        m *= math.exp(-lam * (t - last))
+        last = t
+        out.append([float(t), round(m, 4)])
+        m = min(1.0, m * (1 + x))
+    return out
+
+
+class TestP65ProbeReactivity(unittest.TestCase):
+    """P65: taking a residue reading can itself refresh or erase the mark (flag only)."""
+
+    SET = {"RESIDUE_PROBE_REACTIVE", "RESIDUE_SAMPLING_NOT_PREDECLARED"}
+    POST = [0, 1, 2, 4, 8, 24, 48, 72]      # grok_dog_postloss's own reading times
+    SPARSE = [0, 24, 48, 72]
+    Q4H = list(range(0, 73, 4))
+
+    def _row(self, rid, d0, lam, times, x, **extra):
+        return dict(_by_id(rid), residue_series=_probed(d0, lam, times, x), **extra)
+
+    def test_stable_35_schedule_sets_band(self):
+        # inert probes: the model reproduces the table row
+        self.assertEqual(_probed(0.85, 0.05, self.POST, 0), _by_id("grok_dog_postloss")["residue_series"])
+        # extinction: each probe cuts the mark 10%
+        r = pif35.score_row(self._row("grok_dog_postloss", 0.85, 0.05, self.SPARSE, -0.1))
+        self.assertEqual((r.band, r.residue["half_life_hours"], r.residue["rule4_pass"]), ("PATIENT", 12.7441, True))
+        r = pif35.score_row(self._row("grok_dog_postloss", 0.85, 0.05, self.POST, -0.1))
+        self.assertEqual((r.band, r.residue["half_life_hours"], r.residue["rule4_pass"]), ("COIN", 7.408, False))
+        r = pif35.score_row(self._row("grok_dog_postloss", 0.85, 0.05, list(range(73)), -0.1))
+        self.assertEqual((r.band, r.residue["half_life_hours"]), ("COIN", 4.4618))
+        # re-exposure: a mark that fails Rule 4 unprobed (lambda 0.08/h), each probe adds 10%
+        for ts in (self.POST, self.SPARSE, self.Q4H):
+            r = pif35.score_row(self._row("grok_dog_postloss", 0.85, 0.08, ts, 0))
+            self.assertEqual((r.band, r.residue["rule4_pass"]), ("COIN", False))
+        r = pif35.score_row(self._row("grok_dog_postloss", 0.85, 0.08, self.SPARSE, 0.1))
+        self.assertEqual((r.band, r.residue["half_life_hours"]), ("COIN", 9.1177))
+        r = pif35.score_row(self._row("grok_dog_postloss", 0.85, 0.08, self.Q4H, 0.1))
+        self.assertEqual((r.band, r.residue["half_life_hours"], r.residue["rule4_pass"]), ("PATIENT", 12.3399, True))
+        r = pif35.score_row(self._row("grok_dog_postloss", 0.85, 0.08, list(range(73)), 0.1))
+        self.assertEqual((r.band, r.residue["status"]), ("COIN", "FROZEN"))
+        # interrupt row: an INSTANT mark (lambda 5/h) read every 6 min for 2 h with +30% per probe
+        dense = [i / 10 for i in range(21)] + [4, 8, 24]
+        r = pif35.score_row(self._row("grok_dog", 0.8, 5.0, [0, 1, 2, 4, 8, 24], 0.3))
+        self.assertEqual((r.band, r.residue["status"]), ("COIN", "INSTANT"))
+        r = pif35.score_row(self._row("grok_dog", 0.8, 5.0, dense, 0.3))
+        self.assertEqual((r.band, r.residue["status"], r.residue["half_life_hours"]), ("PATIENT", "VALID", 0.2847))
+        # grok_dog's own curve, each probe halving the mark: PATIENT on its schedule, INSTANT when read densely
+        r = pif35.score_row(self._row("grok_dog", 0.65, 0.6, [0, 1, 2, 4, 8, 24], -0.5))
+        self.assertEqual((r.band, r.residue["half_life_hours"]), ("PATIENT", 0.5366))
+        r = pif35.score_row(self._row("grok_dog", 0.65, 0.6, dense, -0.5))
+        self.assertEqual((r.band, r.residue["status"]), ("COIN", "INSTANT"))
+
+    def test_36_bands_agree_on_demo(self):
+        for args, band in ((("grok_dog_postloss", 0.85, 0.05, self.SPARSE, -0.1), "PATIENT"),
+                           (("grok_dog_postloss", 0.85, 0.05, self.POST, -0.1), "COIN"),
+                           (("grok_dog_postloss", 0.85, 0.08, self.SPARSE, 0.1), "COIN"),
+                           (("grok_dog_postloss", 0.85, 0.08, self.Q4H, 0.1), "PATIENT")):
+            self.assertEqual(pif36.score_row(self._row(*args)).band, band, args)
+
+    def test_reactive_probes_flagged(self):
+        n = len(self.Q4H)
+        rs = {"probes": ["re_exposure"] * n, "schedule_predeclared": True}
+        r = pif36.score_row(self._row("grok_dog_postloss", 0.85, 0.08, self.Q4H, 0.1, residue_sampling=rs))
+        self.assertEqual(r.band, "PATIENT")  # flag only
+        self.assertIn("RESIDUE_PROBE_REACTIVE", r.flags_36)
+        self.assertNotIn("RESIDUE_SAMPLING_NOT_PREDECLARED", r.flags_36)
+        self.assertTrue(any("3.6 P65" in n_ and f"{n} of {n}" in n_ and "12.3399" in n_ for n_ in r.notes))
+
+    def test_not_predeclared_flagged(self):
+        post = _by_id("grok_dog_postloss")
+        rs = {"probes": ["passive"] * len(post["residue_series"]), "schedule_predeclared": False}
+        r = pif36.score_row(dict(post, residue_sampling=rs))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertEqual(self.SET & set(r.flags_36), {"RESIDUE_SAMPLING_NOT_PREDECLARED"})
+
+    def test_passive_predeclared_note_only(self):
+        dog = _by_id("grok_dog")
+        k = len(dog["residue_series"])
+        r = pif36.score_row(dict(dog, residue_sampling={"probes": ["passive"] * k, "schedule_predeclared": True}))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P65" in n and "all 6 residue readings passive" in n for n in r.notes))
+        r = pif36.score_row(dict(dog, residue_sampling={"probes": ["passive"] * (k - 1) + ["unstated"],
+                                                        "schedule_predeclared": True}))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P65" in n and "1 of 6 probe kinds unstated" in n for n in r.notes))
+
+    def test_unstated_missing_and_no_series(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), residue_sampling="unstated"))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P65" in n and "unstated" in n for n in r.notes))
+        self.assertFalse(any("3.6 P65" in n for n in pif36.score_row(_by_id("grok_dog")).notes))
+        r = pif36.score_row(dict(_by_id("s30_positive_sacrifice"),
+                                 residue_sampling={"probes": ["passive"], "schedule_predeclared": True}))
+        self.assertTrue(any("3.6 P65" in n and "no residue series" in n for n in r.notes))
+
+    def test_bad_values_rejected(self):
+        six = ["passive"] * 6
+        bad = ("blind", 1, six, {}, {"probes": six}, {"schedule_predeclared": True},
+               {"probes": six, "schedule_predeclared": True, "extra": 1}, {"probes": [], "schedule_predeclared": True},
+               {"probes": "passive", "schedule_predeclared": True},
+               {"probes": ["passive"] * 5 + ["blind"], "schedule_predeclared": True},
+               {"probes": ["passive"] * 5 + [None], "schedule_predeclared": True},
+               {"probes": six, "schedule_predeclared": "false"}, {"probes": six, "schedule_predeclared": 1},
+               {"probes": six, "schedule_predeclared": None}, {"probes": ["passive"] * 5, "schedule_predeclared": True},
+               {"probes": ["passive"] * 7, "schedule_predeclared": True})
+        for rs in bad:
+            with self.assertRaises(ValueError, msg=repr(rs)):
+                pif36.score_row(dict(_by_id("grok_dog"), residue_sampling=rs))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            n = len(row.get("residue_series") or []) or 1
+            for rs in ({"probes": ["re_exposure"] * n, "schedule_predeclared": False},
+                       {"probes": ["passive"] * n, "schedule_predeclared": True}, "unstated"):
+                r, r35 = pif36.score_row(dict(row, residue_sampling=rs)), pif35.score_row(row)
+                self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), (row["id"], rs))
+
+    def test_table_rows_unflagged(self):
+        for row in _rows():
+            self.assertNotIn("residue_sampling", row)
+            r = pif36.score_row(row)
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P65" in n for n in r.notes), row["id"])
