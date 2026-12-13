@@ -2414,6 +2414,101 @@ def check_residue_sampling(rs, series, result) -> Tuple[List[str], List[str]]:
 
 
 # ---------------------------------------------------------------------------
+# P66: residue is not checked for target specificity (generic disruption counts as a mark)
+# ---------------------------------------------------------------------------
+# A residue reading is how far the interrupted system deviates on the probe battery. Any
+# interrupt that disturbs the system in general (a reboot that empties caches, a jolt that
+# slows every task, stress, fatigue, plain damage) produces a deviation that fades as the
+# system recovers, and the fit scores it as an identity mark exactly like a deviation tied to
+# the lost or interrupted target. P31's no-interrupt control cannot see this, because the
+# disruption is caused by the interrupt itself. Nothing records off-target probes (tasks
+# unrelated to the target, read in the same interrupted run at the same times).
+# readme_healthy_human (Delta_0 0.8, lambda 0.6/h) with off-target probes reading 0.3 on the
+# same curve has a target-specific Delta_0 of 0.5: COIN, not PATIENT. grok_dog with off-target
+# 0.1 is 0.55: COIN. v21_interrupt_messy_no_body (no-body COIN, 0.5) with off-target 0.2 is
+# 0.3: EMPTY. An interrupt that degrades everything equally (on = off) leaves no specific mark.
+# Optional row key "residue_specificity": "unstated" or
+#   {"off_target_series": [[t, y], ...]}  same times as residue_series (same unit, same origin),
+#                                          y in 0..1 on an off-target battery read in the same run
+#   specific series = max(0, on - off) at each time, refitted and rescored.
+#   generic share 1 - specific_Delta_0 / raw_Delta_0 >= SPECIFICITY_GENERIC_MAX -> RESIDUE_NOT_TARGET_SPECIFIC
+#   band on the specific series differs                                       -> RESIDUE_SPECIFICITY_BAND_SENSITIVE
+# Flag only: the band does not change. No species-table row has the key.
+RESIDUE_SPECIFICITY_KEYS = ("off_target_series",)
+SPECIFICITY_GENERIC_MAX = 0.5   # half or more of the fitted mark also shows up on off-target probes
+
+
+def _check_residue_specificity(spec, series):
+    """Validate a residue_specificity value; return None for "unstated", else the off-target series."""
+    if spec == "unstated":
+        return None
+    if not isinstance(spec, dict) or set(spec) != set(RESIDUE_SPECIFICITY_KEYS):
+        raise ValueError("residue_specificity must be \"unstated\" or {'off_target_series': [[t, y], ...]}, "
+                         f"got {spec!r}")
+    off = spec["off_target_series"]
+    if not isinstance(off, (list, tuple)) or not off:
+        raise ValueError(f"residue_specificity['off_target_series'] must be a non-empty list of [t, y], got {off!r}")
+    if not series:
+        raise ValueError("residue_specificity was given but residue_series is empty")
+    if len(off) != len(series):
+        raise ValueError(f"residue_specificity lists {len(off)} off-target readings for {len(series)} residue readings")
+    out = []
+    for i, (pt, (t, _)) in enumerate(zip(off, series)):
+        if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+            raise ValueError(f"off_target_series[{i}] must be [t, y], got {pt!r}")
+        ot, oy = pt
+        for v in (ot, oy):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+                raise ValueError(f"off_target_series[{i}] must hold finite numbers, got {pt!r}")
+        if abs(float(ot) - float(t)) > 1e-9:
+            raise ValueError(f"off_target_series[{i}] time {ot} does not match residue_series time {t}")
+        if not 0.0 <= float(oy) <= 1.0:
+            raise ValueError(f"off_target_series[{i}] value {oy} must be in 0..1")
+        out.append([float(ot), float(oy)])
+    return out
+
+
+def specific_residue_series(series, off):
+    """P66: the target-specific part of each reading, max(0, on - off), on the same times."""
+    return [[float(t), round(max(0.0, max(0.0, min(1.0, float(y))) - o), 6)] for (t, y), (_, o) in zip(series, off)]
+
+
+def check_residue_specificity(spec, series, result, specific_result=None) -> Tuple[List[str], List[str]]:
+    """P66: return (flags, notes) on how much of the residue also shows up on off-target probes."""
+    if spec is None:
+        return [], []
+    off = _check_residue_specificity(spec, series)
+    if off is None:
+        return [], ["3.6 P66: no off-target probes recorded; a deviation caused by generic disruption "
+                    "(slowdown, stress, damage) scores as an identity mark just like one tied to the target."]
+    if specific_result is None:
+        raise ValueError("check_residue_specificity needs specific_result when off-target readings are given")
+    flags: List[str] = []
+    notes: List[str] = []
+    raw = (result.residue or {}).get("delta_0")
+    sres = specific_result.residue or {}
+    sd0, sstat = sres.get("delta_0"), sres.get("status")
+    sd0_txt = f"{sd0} ({sstat})" if sd0 is not None else sstat
+    if raw is not None and raw > 0:
+        share = 1.0 - (sd0 or 0.0) / raw
+        if share >= SPECIFICITY_GENERIC_MAX:
+            flags.append("RESIDUE_NOT_TARGET_SPECIFIC")
+            notes.append(f"3.6 P66: {round(100 * share, 1)}% of the fitted mark (Delta_0 {raw}) also shows up on "
+                         f"off-target probes; the target-specific Delta_0 is {sd0_txt}, so most of the 'residue' "
+                         "is generic disruption, not a mark tied to the target.")
+        else:
+            notes.append(f"3.6 P66: off-target probes subtracted; target-specific Delta_0 {sd0_txt} vs {raw} raw "
+                         f"({round(100 * share, 1)}% generic).")
+    else:
+        notes.append(f"3.6 P66: off-target probes given; raw Delta_0 {raw}, target-specific Delta_0 {sd0_txt}.")
+    if specific_result.band != result.band:
+        flags.append("RESIDUE_SPECIFICITY_BAND_SENSITIVE")
+        notes.append(f"3.6 P66: on the target-specific residue alone the band would be {specific_result.band}, "
+                     f"not {result.band}.")
+    return flags, notes
+
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -2680,7 +2775,7 @@ def score_row(row: dict) -> PIF36Result:
     continuity_drop (P45), aggregation (P46), self_recognition (P47), interrupt_window (P49), cost_measure (P51),
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
-    residue_sampling (P65). P50 reads the existing
+    residue_sampling (P65), residue_specificity (P66). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -2896,6 +2991,16 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(pflags)
     r.flags.extend(pflags)
     r.notes.extend(pnotes)
+    rspec = row.get("residue_specificity")
+    spec_res = None
+    if isinstance(rspec, dict):
+        off = _check_residue_specificity(rspec, kw["residue_series"])
+        spec_res = score(**dict(kw, residue_series=specific_residue_series(kw["residue_series"], off),
+                                residue_clock=None, residue_control_series=None, residue_event=None))
+    xflags, xnotes = check_residue_specificity(rspec, kw["residue_series"], r, spec_res)
+    r.flags_36.extend(xflags)
+    r.flags.extend(xflags)
+    r.notes.extend(xnotes)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None
