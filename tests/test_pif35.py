@@ -596,5 +596,29 @@ class TestProbeReactivityPinned(unittest.TestCase):
         self.assertNotIn("residue_sampling", post)  # no row records its probe kinds or schedule
 
 
+class TestTargetSpecificityPinned(unittest.TestCase):
+    """3.5 behaviour pinned (P66): residue is not checked for target specificity, so the part of each
+    reading that also shows up on off-target probes (generic disruption) counts toward the band."""
+
+    def test_generic_part_decides_band(self):
+        rows = {r["id"]: r for r in TABLE["rows"]}
+
+        def specific(row, g, lam):
+            return [[t, round(max(0.0, y - round(g * math.exp(-lam * t), 4)), 6)] for t, y in row["residue_series"]]
+
+        for rid, g, lam, raw, band, d0 in (("readme_healthy_human", 0.3, 0.6, "PATIENT", "COIN", 0.5),
+                                           ("grok_dog", 0.1, 0.6, "PATIENT", "COIN", 0.55),
+                                           ("grok_dog_postloss", 0.3, 0.05, "PATIENT", "COIN", 0.55),
+                                           ("v21_interrupt_messy_no_body", 0.2, 0.6, "COIN", "EMPTY", 0.3)):
+            row = rows[rid]
+            self.assertEqual(pif35.score_row(row).band, raw, rid)
+            r = pif35.score_row(dict(row, residue_series=specific(row, g, lam)))
+            self.assertEqual((r.band, r.residue["delta_0"]), (band, d0), rid)
+            self.assertNotIn("residue_specificity", row)  # no row records off-target probes
+        human = rows["readme_healthy_human"]
+        r = pif35.score_row(dict(human, residue_series=[[t, 0.0] for t, _ in human["residue_series"]]))
+        self.assertEqual((r.band, r.residue["status"]), ("COIN", "NONE"))  # on = off: no specific mark
+
+
 if __name__ == "__main__":
     unittest.main()
