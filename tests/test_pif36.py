@@ -2882,3 +2882,103 @@ class TestP65ProbeReactivity(unittest.TestCase):
             r = pif36.score_row(row)
             self.assertFalse(self.SET & set(r.flags_36), row["id"])
             self.assertFalse(any("3.6 P65" in n for n in r.notes), row["id"])
+
+
+def _off_target(row, g, lam=0.6):
+    """P66 model: off-target probes read a generic disruption g * exp(-lam t) at the row's own reading times."""
+    return [[float(t), round(g * math.exp(-lam * t), 4)] for t, _ in row["residue_series"]]
+
+
+class TestP66TargetSpecificity(unittest.TestCase):
+    """P66: residue is never checked for target specificity, so generic disruption counts as a mark (flag only)."""
+
+    SET = {"RESIDUE_NOT_TARGET_SPECIFIC", "RESIDUE_SPECIFICITY_BAND_SENSITIVE"}
+
+    def _spec(self, rid, g, lam=0.6):
+        row = _by_id(rid)
+        return pif36.specific_residue_series(row["residue_series"], _off_target(row, g, lam))
+
+    def test_stable_35_specific_part_sets_band(self):
+        # the band 3.5 gives to the same row scored on only the target-specific part of each reading
+        for rid, g, lam, raw_band, band, d0 in (("readme_healthy_human", 0.3, 0.6, "PATIENT", "COIN", 0.5),
+                                                ("v21_embodied_stakes", 0.3, 0.6, "PATIENT", "COIN", 0.5),
+                                                ("grok_dog", 0.1, 0.6, "PATIENT", "COIN", 0.55),
+                                                ("grok_dog_postloss", 0.3, 0.05, "PATIENT", "COIN", 0.55),
+                                                ("v21_interrupt_messy_no_body", 0.2, 0.6, "COIN", "EMPTY", 0.3)):
+            row = _by_id(rid)
+            self.assertEqual(pif35.score_row(row).band, raw_band, rid)
+            r = pif35.score_row(dict(row, residue_series=self._spec(rid, g, lam)))
+            self.assertEqual((r.band, r.residue["delta_0"]), (band, d0), rid)
+        # an interrupt that degrades everything equally leaves no specific mark at all
+        row = _by_id("readme_healthy_human")
+        r = pif35.score_row(dict(row, residue_series=pif36.specific_residue_series(
+            row["residue_series"], [list(p) for p in row["residue_series"]])))
+        self.assertEqual((r.band, r.residue["status"]), ("COIN", "NONE"))
+
+    def test_band_sensitive_flagged(self):
+        for rid, g, lam, other in (("readme_healthy_human", 0.3, 0.6, "COIN"), ("grok_dog", 0.1, 0.6, "COIN"),
+                                   ("grok_dog_postloss", 0.3, 0.05, "COIN"),
+                                   ("v21_interrupt_messy_no_body", 0.2, 0.6, "EMPTY")):
+            row = _by_id(rid)
+            r = pif36.score_row(dict(row, residue_specificity={"off_target_series": _off_target(row, g, lam)}))
+            self.assertEqual(r.band, pif35.score_row(row).band, rid)  # flag only
+            self.assertEqual(self.SET & set(r.flags_36), {"RESIDUE_SPECIFICITY_BAND_SENSITIVE"}, rid)
+            self.assertTrue(any("3.6 P66" in n and f"would be {other}" in n for n in r.notes), rid)
+
+    def test_mostly_generic_flagged(self):
+        row = _by_id("readme_healthy_human")
+        r = pif36.score_row(dict(row, residue_specificity={"off_target_series": [list(p) for p in row["residue_series"]]}))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertEqual(self.SET & set(r.flags_36), self.SET)
+        self.assertTrue(any("3.6 P66" in n and "100.0%" in n and "(NONE)" in n for n in r.notes))
+        # exactly half generic on a stronger mark (Delta_0 1.0 -> 0.5): both flags
+        r = pif36.score_row(dict(row, residue_series=[[t, round(1.0 * math.exp(-0.6 * t), 4)] for t, _ in row["residue_series"]],
+                                 residue_specificity={"off_target_series": _off_target(row, 0.5)}))
+        self.assertEqual(self.SET & set(r.flags_36), {"RESIDUE_NOT_TARGET_SPECIFIC", "RESIDUE_SPECIFICITY_BAND_SENSITIVE"})
+
+    def test_small_generic_part_note_only(self):
+        row = _by_id("readme_healthy_human")
+        r = pif36.score_row(dict(row, residue_specificity={"off_target_series": _off_target(row, 0.1)}))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P66" in n and "0.7 (VALID) vs 0.8 raw (12.5% generic)" in n for n in r.notes))
+        r = pif36.score_row(dict(row, residue_specificity={"off_target_series": _off_target(row, 0.0)}))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P66" in n and "(0.0% generic)" in n for n in r.notes))
+
+    def test_unstated_and_missing(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), residue_specificity="unstated"))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P66" in n and "no off-target probes" in n for n in r.notes))
+        self.assertFalse(any("3.6 P66" in n for n in pif36.score_row(_by_id("grok_dog")).notes))
+
+    def test_bad_values_rejected(self):
+        dog = _by_id("grok_dog")
+        good = _off_target(dog, 0.1)
+        bad = ("off", 1, good, {}, {"off_target_series": good, "extra": 1}, {"off_target_series": []},
+               {"off_target_series": "x"}, {"off_target_series": good[:-1]}, {"off_target_series": good + [[48.0, 0.0]]},
+               {"off_target_series": good[:-1] + [[25.0, 0.0]]}, {"off_target_series": good[:-1] + [[24.0, 1.2]]},
+               {"off_target_series": good[:-1] + [[24.0, -0.1]]}, {"off_target_series": good[:-1] + [[24.0, float("nan")]]},
+               {"off_target_series": good[:-1] + [[24.0, True]]}, {"off_target_series": good[:-1] + [[24.0, "0"]]},
+               {"off_target_series": good[:-1] + [[24.0]]}, {"off_target_series": good[:-1] + [24.0]})
+        for spec in bad:
+            with self.assertRaises(ValueError, msg=repr(spec)):
+                pif36.score_row(dict(dog, residue_specificity=spec))
+        with self.assertRaises(ValueError):
+            pif36.score_row(dict(_by_id("s30_positive_sacrifice"), residue_specificity={"off_target_series": good}))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            specs = ["unstated"]
+            if row.get("residue_series"):
+                specs += [{"off_target_series": [list(p) for p in row["residue_series"]]},
+                          {"off_target_series": _off_target(row, 0.2)}]
+            for spec in specs:
+                r, r35 = pif36.score_row(dict(row, residue_specificity=spec)), pif35.score_row(row)
+                self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), (row["id"], spec))
+
+    def test_table_rows_unflagged(self):
+        for row in _rows():
+            self.assertNotIn("residue_specificity", row)
+            r = pif36.score_row(row)
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P66" in n for n in r.notes), row["id"])
