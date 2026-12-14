@@ -2509,6 +2509,132 @@ def check_residue_specificity(spec, series, result, specific_result=None) -> Tup
 
 
 # ---------------------------------------------------------------------------
+# P67: the cost ratio counts extra spending, not what was given up
+# ---------------------------------------------------------------------------
+# cost_ratio = cost while protecting / cost while not. That measures how much MORE the
+# system spends, not what protecting takes away from it. Two ways this misreads sacrifice:
+#   * Ceiling: a system already running near the most it can sustain on that resource
+#     (baseline share u of its ceiling) can never show a ratio above 1/u. At u = 0.8 the
+#     largest possible ratio is 1.25, and 7 of the table's 11 PATIENT rows (grok_dog,
+#     grok_dog_postloss, grok_baby, v21_embodied_stakes, v3_ex2_taxed_protects,
+#     v14_brain_damaged_human, v14_teenager) can reach only COIN however hard they protect;
+#     at u = 0.85 (ceiling 1.176) all 11 are capped at COIN; at u = 0.9 (1.111) every
+#     costable row above EMPTY is EMPTY. A system at its limit pays by giving something
+#     else up, and 3.5 cannot see that: at flat spend (ratio 1.0) every costable row is EMPTY 0%.
+#   * Slack: a mostly idle system can double its spend out of spare capacity it never
+#     needed. readme_overheating_grok's 1.7 at 2% utilisation uses 1.43% of its spare
+#     capacity; grok_dog's 1.5 at 60% uses 75% of its spare capacity. Same TS band.
+# Optional row key "cost_capacity": "unstated" or
+#   {"baseline_share": u  (0 < u <= 1; not-protecting cost as a share of the most the system
+#                          can sustain on the same resource over the same window),
+#    "forgone_share": f   (optional, 0 <= f < 1; share of the system's other output given
+#                          up while protecting, i.e. cost paid by reallocation, not spending)}
+#   cost_ratio > 1/u (beyond 1%)                  -> COST_ABOVE_CEILING (more than the system can
+#                                                    sustain: a burst, another resource, or u wrong)
+#   1/u < 1.8 and band at 1/u < band at 1.8       -> COST_CEILING_BOUND (the ceiling, not the
+#                                                    system's investment, caps the band)
+#   cost_ratio > 1.05 and u < 1, extra cost < SLACK_SHARE_MIN of spare capacity
+#                                                 -> info flag COST_WITHIN_SLACK
+#   f >= FORGONE_SHARE_MIN                        -> info flag COST_FORGONE_OUTPUT; the note gives the
+#                                                    cost per unit of other output, r / (1 - f), and the
+#                                                    band there; COST_CAPACITY_BAND_SENSITIVE if it differs.
+# Flag only: the row is scored on cost_ratio as given. No species-table row has the key.
+COST_CAPACITY_KEYS = ("baseline_share", "forgone_share")
+COST_CEILING_REL_TOL = 0.01
+SLACK_SHARE_MIN = 0.05     # extra cost uses under 5% of the spare capacity -> COST_WITHIN_SLACK
+FORGONE_SHARE_MIN = 0.05   # at least 5% of other output given up -> COST_FORGONE_OUTPUT
+
+
+def _check_cost_capacity(cap):
+    """Validate a cost_capacity value; return None for "unstated", else (u, f|None)."""
+    if cap == "unstated":
+        return None
+    if not isinstance(cap, dict) or "baseline_share" not in cap or not set(cap) <= set(COST_CAPACITY_KEYS):
+        raise ValueError("cost_capacity must be \"unstated\" or {'baseline_share': u, 'forgone_share': f (optional)}, "
+                         f"got {cap!r}")
+    vals = {}
+    for k, v in cap.items():
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            raise ValueError(f"cost_capacity[{k!r}] must be a finite number, got {v!r}")
+        vals[k] = float(v)
+    u = vals["baseline_share"]
+    if not 0.0 < u <= 1.0:
+        raise ValueError(f"cost_capacity baseline_share must be in (0, 1], got {u!r}")
+    f = vals.get("forgone_share")
+    if f is not None and not 0.0 <= f < 1.0:
+        raise ValueError(f"cost_capacity forgone_share must be in [0, 1), got {f!r}")
+    return u, f
+
+
+def cost_capacity_ratios(cost_ratio, cap) -> dict:
+    """P67: {"ceiling": 1/u, "spare_used": share of spare capacity the extra cost uses (None when
+    u = 1 or the ratio is not above 1), "forgone": r / (1 - f) (None when f is missing or below
+    FORGONE_SHARE_MIN)}. Empty dict for "unstated"."""
+    c = _check_cost_capacity(cap)
+    if c is None:
+        return {}
+    u, f = c
+    r = float(cost_ratio)
+    spare = (r - 1.0) * u / (1.0 - u) if (u < 1.0 and r > 1.0) else None
+    forgone = r / (1.0 - f) if (f is not None and f >= FORGONE_SHARE_MIN) else None
+    return {"ceiling": 1.0 / u, "spare_used": spare, "forgone": forgone}
+
+
+def check_cost_capacity(cap, cost_ratio, result, ceiling_result=None, full_result=None,
+                        forgone_result=None) -> Tuple[List[str], List[str]]:
+    """P67: return (flags, notes) on how the cost ratio sits against the system's capacity.
+
+    `ceiling_result` / `full_result` are the row scored at the ceiling ratio 1/u and at the
+    full-credit ratio (both needed when 1/u < 1.8); `forgone_result` is the row scored at
+    r / (1 - f) (needed when f >= FORGONE_SHARE_MIN)."""
+    if cap is None:
+        return [], []
+    c = _check_cost_capacity(cap)
+    if c is None:
+        return [], [f"3.6 P67: the system's capacity on the cost resource is unstated; cost_ratio "
+                    f"{float(cost_ratio):g} shows extra spending only, not what protecting took away."]
+    u, f = c
+    r = float(cost_ratio)
+    rat = cost_capacity_ratios(r, cap)
+    ceiling = rat["ceiling"]
+    flags: List[str] = []
+    notes: List[str] = []
+    if r > ceiling * (1.0 + COST_CEILING_REL_TOL):
+        flags.append("COST_ABOVE_CEILING")
+        notes.append(f"3.6 P67: cost_ratio {r:g} is above the ceiling 1/{u:g} = {ceiling:.4g} the system can sustain "
+                     "on this resource: a short burst, a different resource, or a wrong baseline share.")
+    if ceiling < pif35.COST_RATIO_FULL:
+        if ceiling_result is None or full_result is None:
+            raise ValueError("check_cost_capacity needs ceiling_result and full_result when 1/u < 1.8")
+        notes.append(f"3.6 P67: baseline is {100 * u:.4g}% of capacity, so the largest cost ratio the system can show is "
+                     f"{ceiling:.4g}: {ceiling_result.band} (TS {ceiling_result.throttle_signal:g}, "
+                     f"{ceiling_result.pct_35:.2f}%); at full credit ({pif35.COST_RATIO_FULL:g}) it would be "
+                     f"{full_result.band}.")
+        if BAND_ORDER[ceiling_result.band] < BAND_ORDER[full_result.band]:
+            flags.append("COST_CEILING_BOUND")
+    if rat["spare_used"] is not None and "COST_ABOVE_CEILING" not in flags:
+        share = rat["spare_used"]
+        if r > pif35.COST_RATIO_FLAT and share < SLACK_SHARE_MIN:
+            flags.append("COST_WITHIN_SLACK")
+            notes.append(f"3.6 P67: the extra cost uses {100 * share:.3g}% of the system's spare capacity "
+                         f"(baseline {100 * u:.4g}% of capacity); cost_ratio {r:g} was paid out of slack it did not need.")
+        else:
+            notes.append(f"3.6 P67: the extra cost uses {100 * share:.3g}% of the system's spare capacity "
+                         f"(baseline {100 * u:.4g}% of capacity).")
+    if rat["forgone"] is not None:
+        if forgone_result is None:
+            raise ValueError("check_cost_capacity needs forgone_result when forgone_share >= FORGONE_SHARE_MIN")
+        flags.append("COST_FORGONE_OUTPUT")
+        notes.append(f"3.6 P67: {100 * f:.4g}% of the system's other output was given up while protecting, which "
+                     f"cost_ratio does not count. Per unit of other output the cost ratio is {rat['forgone']:.4g}: "
+                     f"{forgone_result.band} (TS {forgone_result.throttle_signal:g}, {forgone_result.pct_35:.2f}%; "
+                     f"as given {result.band}, TS {result.throttle_signal:g}).")
+        if forgone_result.band != result.band:
+            flags.append("COST_CAPACITY_BAND_SENSITIVE")
+    return flags, notes
+
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -2775,7 +2901,7 @@ def score_row(row: dict) -> PIF36Result:
     continuity_drop (P45), aggregation (P46), self_recognition (P47), interrupt_window (P49), cost_measure (P51),
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
-    residue_sampling (P65), residue_specificity (P66). P50 reads the existing
+    residue_sampling (P65), residue_specificity (P66), cost_capacity (P67). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -3001,6 +3127,19 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(xflags)
     r.flags.extend(xflags)
     r.notes.extend(xnotes)
+    ccap = row.get("cost_capacity")
+    ceil_res = full_res = forg_res = None
+    if ccap is not None:
+        crat = cost_capacity_ratios(kw["cost_ratio"], ccap)
+        if crat and crat["ceiling"] < pif35.COST_RATIO_FULL:
+            ceil_res = score(**dict(kw, cost_ratio=crat["ceiling"]))
+            full_res = score(**dict(kw, cost_ratio=pif35.COST_RATIO_FULL))
+        if crat and crat["forgone"] is not None:
+            forg_res = score(**dict(kw, cost_ratio=crat["forgone"]))
+    kflags, knotes = check_cost_capacity(ccap, kw["cost_ratio"], r, ceil_res, full_res, forg_res)
+    r.flags_36.extend(kflags)
+    r.flags.extend(kflags)
+    r.notes.extend(knotes)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None
