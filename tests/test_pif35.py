@@ -536,6 +536,29 @@ class TestCostWindowPinned(unittest.TestCase):
         self.assertNotIn("cost_window", dog)  # no row records its window
 
 
+
+class TestCostCapacityPinned(unittest.TestCase):
+    """3.5 behaviour pinned (P67): the cost ratio counts extra spending only; capacity and forgone output are not recorded."""
+
+    def test_ceiling_and_flat_spend(self):
+        rows = {r["id"]: r for r in TABLE["rows"]}
+        dog = rows["grok_dog"]
+        r = pif35.score_row(dict(dog, cost_ratio=1 / 0.8))
+        self.assertEqual((r.band, r.pct_35), ("COIN", 21.53))
+        patient = [row for row in TABLE["rows"] if pif35.score_row(row).band == "PATIENT"]
+
+        def capped(row, u):
+            return pif35.score_row(dict(row, cost_ratio=min(row["cost_ratio"], 1 / u))).band
+
+        self.assertEqual(sum(capped(row, 0.8) != "PATIENT" for row in patient), 7)
+        self.assertTrue(all(capped(row, 0.85) == "COIN" for row in patient))
+        costable = [row for row in TABLE["rows"] if row["costable_self"]]
+        self.assertTrue(all(capped(row, 0.9) == "EMPTY" for row in costable))
+        for row in costable:  # protecting at flat spend reads as free
+            r = pif35.score_row(dict(row, cost_ratio=1.0))
+            self.assertEqual((r.band, r.pct_35), ("EMPTY", 0.0), row["id"])
+        self.assertNotIn("cost_capacity", dog)  # no row records its capacity
+
 class TestTimeScalePinned(unittest.TestCase):
     """3.5 behaviour pinned (P64): the residue limits are clock hours for every system, whatever its pace of life."""
 
