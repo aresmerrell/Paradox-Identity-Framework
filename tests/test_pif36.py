@@ -2982,3 +2982,114 @@ class TestP66TargetSpecificity(unittest.TestCase):
             r = pif36.score_row(row)
             self.assertFalse(self.SET & set(r.flags_36), row["id"])
             self.assertFalse(any("3.6 P66" in n for n in r.notes), row["id"])
+
+
+class TestP67CostCapacity(unittest.TestCase):
+    """P67: the cost ratio counts extra spending, not what was given up (flag only)."""
+
+    SET = {"COST_ABOVE_CEILING", "COST_CEILING_BOUND", "COST_WITHIN_SLACK", "COST_FORGONE_OUTPUT",
+           "COST_CAPACITY_BAND_SENSITIVE"}
+    PATIENT_ROWS_CAPPED_AT_08 = {"grok_dog", "grok_dog_postloss", "grok_baby", "v21_embodied_stakes",
+                                 "v3_ex2_taxed_protects", "v14_brain_damaged_human", "v14_teenager"}
+
+    def test_stable_35_ceiling_caps_band(self):
+        # largest ratio a system at baseline share u can show is 1/u
+        bands = {}
+        for u in (0.8, 0.85, 0.9):
+            for row in _rows():
+                if not row["costable_self"]:
+                    continue
+                b = pif35.score_row(row).band
+                capped = pif35.score_row(dict(row, cost_ratio=min(row["cost_ratio"], 1 / u))).band
+                bands[(u, row["id"])] = (b, capped)
+        at08 = {rid for (u, rid), (b, c) in bands.items() if u == 0.8 and b == "PATIENT" and c != "PATIENT"}
+        self.assertEqual(at08, self.PATIENT_ROWS_CAPPED_AT_08)
+        self.assertTrue(all(c == "COIN" for (u, rid), (b, c) in bands.items() if u == 0.85 and b == "PATIENT"))
+        self.assertTrue(all(c == "EMPTY" for (u, rid), (b, c) in bands.items() if u == 0.9))
+        self.assertEqual(sum(1 for (u, rid), (b, c) in bands.items() if u == 0.85 and b == "PATIENT"), 11)
+        # protecting at flat spend (cost paid by reallocation) is EMPTY 0% for every costable row
+        for row in _rows():
+            if row["costable_self"]:
+                r = pif35.score_row(dict(row, cost_ratio=1.0))
+                self.assertEqual((r.band, r.pct_35), ("EMPTY", 0.0), row["id"])
+
+    def test_ratios_helper(self):
+        self.assertEqual(pif36.cost_capacity_ratios(1.5, "unstated"), {})
+        rat = pif36.cost_capacity_ratios(1.5, {"baseline_share": 0.6})
+        self.assertAlmostEqual(rat["ceiling"], 1 / 0.6)
+        self.assertAlmostEqual(rat["spare_used"], 0.75)
+        self.assertIsNone(rat["forgone"])
+        rat = pif36.cost_capacity_ratios(1.0, {"baseline_share": 1.0, "forgone_share": 0.5})
+        self.assertEqual((rat["ceiling"], rat["spare_used"]), (1.0, None))
+        self.assertAlmostEqual(rat["forgone"], 2.0)
+        self.assertIsNone(pif36.cost_capacity_ratios(1.5, {"baseline_share": 0.5, "forgone_share": 0.01})["forgone"])
+
+    def test_ceiling_bound(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_ratio=1.25, cost_capacity={"baseline_share": 0.8}))
+        self.assertEqual((r.band, r.pct_35), ("COIN", 21.53))  # flag only
+        self.assertIn("COST_CEILING_BOUND", r.flags_36)
+        self.assertNotIn("COST_ABOVE_CEILING", r.flags_36)
+        self.assertTrue(any("3.6 P67" in n and "1.25: COIN" in n and "would be PATIENT" in n for n in r.notes))
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_capacity={"baseline_share": 0.6}))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P67" in n and "1.667: PATIENT" in n for n in r.notes))
+        self.assertTrue(any("3.6 P67" in n and "75% of the system's spare capacity" in n for n in r.notes))
+
+    def test_above_ceiling(self):
+        r = pif36.score_row(dict(_by_id("readme_healthy_human"), cost_capacity={"baseline_share": 0.85}))
+        self.assertEqual((r.band, r.pct_35), ("PATIENT", 98.0))
+        self.assertTrue({"COST_ABOVE_CEILING", "COST_CEILING_BOUND"} <= set(r.flags_36))
+        self.assertTrue(any("1.176: COIN" in n for n in r.notes))
+        self.assertFalse(any("spare capacity" in n for n in r.notes))
+
+    def test_within_slack(self):
+        r = pif36.score_row(dict(_by_id("readme_overheating_grok"), cost_capacity={"baseline_share": 0.02}))
+        self.assertEqual(r.band, "COIN")
+        self.assertEqual([f for f in r.flags_36 if f in self.SET], ["COST_WITHIN_SLACK"])
+        self.assertTrue(any("1.43% of the system's spare capacity" in n for n in r.notes))
+
+    def test_forgone_output(self):
+        r = pif36.score_row(dict(_by_id("readme_healthy_human"), cost_ratio=1.0,
+                                 cost_capacity={"baseline_share": 1.0, "forgone_share": 0.5}))
+        self.assertEqual((r.band, r.pct_35), ("EMPTY", 0.0))
+        self.assertTrue({"COST_FORGONE_OUTPUT", "COST_CAPACITY_BAND_SENSITIVE", "COST_CEILING_BOUND"} <= set(r.flags_36))
+        self.assertTrue(any("ratio is 2: PATIENT" in n for n in r.notes))
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_ratio=1.25,
+                                 cost_capacity={"baseline_share": 0.8, "forgone_share": 0.2}))
+        self.assertEqual(r.band, "COIN")
+        self.assertIn("COST_CAPACITY_BAND_SENSITIVE", r.flags_36)
+        self.assertTrue(any("ratio is 1.562: PATIENT" in n for n in r.notes))
+        # forgone output that does not change the band: info flag only
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_capacity={"baseline_share": 0.5, "forgone_share": 0.2}))
+        self.assertIn("COST_FORGONE_OUTPUT", r.flags_36)
+        self.assertNotIn("COST_CAPACITY_BAND_SENSITIVE", r.flags_36)
+
+    def test_unstated_and_missing(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_capacity="unstated"))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P67" in n and "unstated" in n for n in r.notes))
+        self.assertFalse(any("3.6 P67" in n for n in pif36.score_row(_by_id("grok_dog")).notes))
+
+    def test_bad_values_rejected(self):
+        bad = ("80%", 0.8, {}, {"forgone_share": 0.1}, {"baseline_share": 0}, {"baseline_share": 1.2},
+               {"baseline_share": -0.5}, {"baseline_share": True}, {"baseline_share": float("nan")},
+               {"baseline_share": 0.5, "forgone_share": 1.0}, {"baseline_share": 0.5, "forgone_share": -0.1},
+               {"baseline_share": 0.5, "capacity": 2})
+        for c in bad:
+            with self.assertRaises(ValueError, msg=repr(c)):
+                pif36.score_row(dict(_by_id("grok_dog"), cost_capacity=c))
+
+    def test_band_never_changes(self):
+        caps = ({"baseline_share": 0.02}, {"baseline_share": 0.6}, {"baseline_share": 0.9},
+                {"baseline_share": 1.0, "forgone_share": 0.5}, {"baseline_share": 0.8, "forgone_share": 0.2}, "unstated")
+        for row in _rows():
+            for c in caps:
+                r, r35 = pif36.score_row(dict(row, cost_capacity=c)), pif35.score_row(row)
+                self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), (row["id"], c))
+
+    def test_table_rows_unflagged(self):
+        for row in _rows():
+            self.assertNotIn("cost_capacity", row)
+            r = pif36.score_row(row)
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P67" in n for n in r.notes), row["id"])
