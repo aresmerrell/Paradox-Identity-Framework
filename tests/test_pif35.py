@@ -559,6 +559,32 @@ class TestCostCapacityPinned(unittest.TestCase):
             self.assertEqual((r.band, r.pct_35), ("EMPTY", 0.0), row["id"])
         self.assertNotIn("cost_capacity", dog)  # no row records its capacity
 
+class TestCostAttributionPinned(unittest.TestCase):
+    """3.5 behaviour pinned (P68): the whole extra cost is credited to the system's own continuity, even when
+    the same effort also protected other targets; no row records what the cost protected."""
+
+    def test_shared_cost_credited_in_full(self):
+        rows = {r["id"]: r for r in TABLE["rows"]}
+
+        def shared(row, n):
+            return pif35.score_row(dict(row, cost_ratio=1 + (row["cost_ratio"] - 1) / n))
+
+        for rid in ("grok_dog", "grok_dog_postloss"):
+            self.assertEqual(pif35.score_row(rows[rid]).band, "PATIENT")
+            r = shared(rows[rid], 2)
+            self.assertEqual((r.band, r.pct_35), ("COIN", 21.53), rid)
+        r = shared(rows["grok_psychopath"], 2)
+        self.assertEqual((r.band, r.pct_35), ("EMPTY", 5.55))
+        base = {rid: pif35.score_row(row).band for rid, row in rows.items()}
+        third = {rid: shared(row, 3).band for rid, row in rows.items()}
+        self.assertEqual(sum(base[k] == "PATIENT" for k in rows), 11)
+        self.assertEqual(sum(base[k] == "PATIENT" and third[k] == "COIN" for k in rows), 5)
+        self.assertEqual(sum(base[k] == "COIN" and third[k] == "EMPTY" for k in rows), 5)
+        self.assertEqual({rows[k]["cost_ratio"] for k in ("v14_single_bee", "v14_queen_bee", "v14_whole_hive")}, {1.5})
+        for row in TABLE["rows"]:
+            self.assertNotIn("cost_attribution", row)  # no row records what the extra cost protected
+
+
 class TestTimeScalePinned(unittest.TestCase):
     """3.5 behaviour pinned (P64): the residue limits are clock hours for every system, whatever its pace of life."""
 
