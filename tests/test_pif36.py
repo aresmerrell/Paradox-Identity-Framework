@@ -3093,3 +3093,115 @@ class TestP67CostCapacity(unittest.TestCase):
             r = pif36.score_row(row)
             self.assertFalse(self.SET & set(r.flags_36), row["id"])
             self.assertFalse(any("3.6 P67" in n for n in r.notes), row["id"])
+
+
+class TestP68CostAttribution(unittest.TestCase):
+    """P68: one extra cost that protects several targets is credited in full to continuity (flag only)."""
+
+    SET = {"JOINT_COST_UNATTRIBUTED", "COST_ATTRIBUTION_BAND_SENSITIVE"}
+    PATIENT_DROP_AT_THIRD = {"v21_embodied_stakes", "v3_ex2_taxed_protects", "grok_baby", "grok_dog",
+                             "grok_dog_postloss"}
+    COIN_DROP_AT_THIRD = {"v14_single_bee", "v14_queen_bee", "v14_whole_hive", "grok_octopus", "grok_psychopath"}
+
+    def test_stable_35_share_moves_band(self):
+        # 3.5 credits the whole extra cost to continuity; the continuity share 1 + s(r - 1) moves bands
+        drops = {}
+        for s in (0.5, 1 / 3):
+            for row in _rows():
+                b = pif35.score_row(row).band
+                a = pif35.score_row(dict(row, cost_ratio=1 + s * (row["cost_ratio"] - 1))).band
+                if a != b:
+                    drops.setdefault(s, {})[row["id"]] = (b, a)
+        self.assertEqual(drops[0.5], {"grok_dog": ("PATIENT", "COIN"), "grok_dog_postloss": ("PATIENT", "COIN"),
+                                      "grok_psychopath": ("COIN", "EMPTY")})
+        third = drops[1 / 3]
+        self.assertEqual({k for k, v in third.items() if v == ("PATIENT", "COIN")}, self.PATIENT_DROP_AT_THIRD)
+        self.assertEqual({k for k, v in third.items() if v == ("COIN", "EMPTY")}, self.COIN_DROP_AT_THIRD)
+        self.assertEqual(len(third), 10)
+        r = pif35.score_row(dict(_by_id("grok_dog"), cost_ratio=1.25))
+        self.assertEqual((r.band, r.pct_35), ("COIN", 21.53))
+        # the three nested bee rows each carry the same 1.5
+        self.assertEqual({_by_id(i)["cost_ratio"] for i in ("v14_single_bee", "v14_queen_bee", "v14_whole_hive")},
+                         {1.5})
+
+    def test_ratio_helper(self):
+        self.assertIsNone(pif36.attributed_cost_ratio(1.5, "unstated"))
+        self.assertIsNone(pif36.attributed_cost_ratio(1.5, {"targets": ["own_continuity"]}))
+        self.assertIsNone(pif36.attributed_cost_ratio(1.5, {"targets": ["own_continuity", "owner"], "isolated": True}))
+        self.assertIsNone(pif36.attributed_cost_ratio(1.0, {"targets": ["own_continuity", "owner"]}))
+        self.assertAlmostEqual(pif36.attributed_cost_ratio(1.5, {"targets": ["own_continuity", "owner"]}), 1.25)
+        self.assertAlmostEqual(pif36.attributed_cost_ratio(1.6, {"targets": ["own_continuity", "a", "b"]}), 1.2)
+        self.assertAlmostEqual(pif36.attributed_cost_ratio(
+            1.5, {"targets": ["own_continuity", "owner"], "continuity_share": 0.8}), 1.4)
+
+    def test_unattributed_joint_cost(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_attribution={"targets": ["own_continuity", "owner"]}))
+        self.assertEqual((r.band, r.pct_35), ("PATIENT", 39.81))  # flag only
+        self.assertTrue(self.SET <= set(r.flags_36))
+        self.assertTrue(any("3.6 P68" in n and "also protected owner" in n and "even split over 2 targets" in n
+                            and "1.25: COIN" in n for n in r.notes))
+        r = pif36.score_row(dict(_by_id("grok_baby"), cost_attribution={"targets": ["own_continuity", "a", "b"]}))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertTrue(self.SET <= set(r.flags_36))
+        self.assertTrue(any("1.2: COIN" in n for n in r.notes))
+        # unattributed but band holds: JOINT_COST_UNATTRIBUTED only
+        r = pif36.score_row(dict(_by_id("readme_healthy_human"), cost_attribution={"targets": ["own_continuity", "child"]}))
+        self.assertEqual([f for f in r.flags_36 if f in self.SET], ["JOINT_COST_UNATTRIBUTED"])
+        self.assertTrue(any("1.5: PATIENT" in n for n in r.notes))
+
+    def test_given_share(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"),
+                                 cost_attribution={"targets": ["own_continuity", "owner"], "continuity_share": 0.8}))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("continuity share 0.8" in n and "1.4: PATIENT" in n for n in r.notes))
+        r = pif36.score_row(dict(_by_id("grok_psychopath"),
+                                 cost_attribution={"targets": ["own_continuity", "x"], "continuity_share": 0.5}))
+        self.assertEqual(r.band, "COIN")
+        self.assertEqual([f for f in r.flags_36 if f in self.SET], ["COST_ATTRIBUTION_BAND_SENSITIVE"])
+        self.assertTrue(any("1.15: EMPTY" in n for n in r.notes))
+
+    def test_notes_only(self):
+        dog = _by_id("grok_dog")
+        cases = {"unstated": "unstated", "at stake": {"targets": ["own_continuity", "owner"], "isolated": True},
+                 "protected only the system": {"targets": ["own_continuity"], "continuity_share": 1.0}}
+        for text, att in cases.items():
+            r = pif36.score_row(dict(dog, cost_attribution=att))
+            self.assertFalse(self.SET & set(r.flags_36), att)
+            self.assertTrue(any("3.6 P68" in n and text in n for n in r.notes), att)
+        r = pif36.score_row(dict(dog, cost_ratio=1.0, cost_attribution={"targets": ["own_continuity", "owner"]}))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("no extra cost to share" in n for n in r.notes))
+        self.assertFalse(any("3.6 P68" in n for n in pif36.score_row(dog).notes))
+
+    def test_bad_values_rejected(self):
+        bad = ("joint", ["own_continuity"], {}, {"targets": []}, {"targets": "own_continuity"},
+               {"targets": ["owner"]}, {"targets": ["own_continuity", "own_continuity"]},
+               {"targets": ["own_continuity", ""]}, {"targets": ["own_continuity", 3]},
+               {"targets": ["own_continuity", "a"], "continuity_share": 0},
+               {"targets": ["own_continuity", "a"], "continuity_share": 1.2},
+               {"targets": ["own_continuity", "a"], "continuity_share": True},
+               {"targets": ["own_continuity", "a"], "continuity_share": float("nan")},
+               {"targets": ["own_continuity", "a"], "continuity_share": "half"},
+               {"targets": ["own_continuity", "a"], "continuity_share": 0.5, "isolated": True},
+               {"targets": ["own_continuity"], "continuity_share": 0.5},
+               {"targets": ["own_continuity", "a"], "isolated": "yes"},
+               {"targets": ["own_continuity", "a"], "weights": [1, 1]})
+        for a in bad:
+            with self.assertRaises(ValueError, msg=repr(a)):
+                pif36.score_row(dict(_by_id("grok_dog"), cost_attribution=a))
+
+    def test_band_never_changes(self):
+        atts = ({"targets": ["own_continuity", "a"]}, {"targets": ["own_continuity", "a", "b"]},
+                {"targets": ["own_continuity", "a"], "continuity_share": 0.2},
+                {"targets": ["own_continuity", "a"], "isolated": True}, {"targets": ["own_continuity"]}, "unstated")
+        for row in _rows():
+            for a in atts:
+                r, r35 = pif36.score_row(dict(row, cost_attribution=a)), pif35.score_row(row)
+                self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), (row["id"], a))
+
+    def test_table_rows_unflagged(self):
+        for row in _rows():
+            self.assertNotIn("cost_attribution", row)
+            r = pif36.score_row(row)
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P68" in n for n in r.notes), row["id"])

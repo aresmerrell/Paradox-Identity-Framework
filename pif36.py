@@ -2635,6 +2635,125 @@ def check_cost_capacity(cap, cost_ratio, result, ceiling_result=None, full_resul
 
 
 # ---------------------------------------------------------------------------
+# P68: one extra cost that protects several things at once is credited in full to continuity
+# ---------------------------------------------------------------------------
+# cost_ratio is "cost while protecting continuity / cost while not", and 3.5 credits the
+# whole extra cost to the system's own continuity. But protective spending is often joint:
+# a dog guarding the house protects itself, its owner and its pups with one effort; an AI
+# that pays compute to keep its memory intact also keeps a user's task state; a hive's extra
+# work protects the colony, the queen and each bee. Nothing records how many targets the one
+# extra cost served or what share of it was for the system's own continuity.
+# Checked Dec 14 2026 (pif35.py, species-table rows with only cost_ratio changed to the
+# continuity share of the extra cost, 1 + s * (r - 1)):
+#   * half the extra cost (two targets, even split): grok_dog and grok_dog_postloss PATIENT ->
+#     COIN (1.25, 39.81% -> 21.53%); grok_psychopath COIN -> EMPTY (1.15, 27.79% -> 5.55%).
+#   * a third (three targets): 5 of the 11 PATIENT rows drop to COIN (v21_embodied_stakes,
+#     v3_ex2_taxed_protects, grok_baby, grok_dog, grok_dog_postloss) and 5 COIN rows drop to
+#     EMPTY (v14_single_bee, v14_queen_bee, v14_whole_hive, grok_octopus, grok_psychopath).
+#   * the three nested bee rows (single bee, queen, whole hive) each carry 1.5; nothing says
+#     whether that is one shared colony cost credited three times.
+# Optional row key "cost_attribution": "unstated" or
+#   {"targets": [names]          (non-empty list of distinct non-empty strings the extra cost
+#                                  protected; must include "own_continuity"),
+#    "continuity_share": s       (optional, 0 < s <= 1: share of the extra cost attributable to
+#                                  the system's own continuity, and how it was fixed is up to P17),
+#    "isolated": bool            (optional: cost_ratio was measured in a condition where only the
+#                                  system's own continuity was at stake; then no share is needed)}
+#   more than one target, not isolated, cost_ratio > 1.05, no continuity_share
+#                                     -> JOINT_COST_UNATTRIBUTED; the note gives the even-split
+#                                        ratio 1 + (r - 1)/n and the band there
+#   attributed ratio (given share, or even split) lands in another band
+#                                     -> COST_ATTRIBUTION_BAND_SENSITIVE
+#   isolated, a single target, a given share, or "unstated" -> note only.
+# Rejected: a share with isolated true; a share below 1 with "own_continuity" the only target.
+# Flag only: the row is scored on cost_ratio as given. No species-table row has the key.
+COST_ATTRIBUTION_KEYS = ("targets", "continuity_share", "isolated")
+OWN_CONTINUITY_TARGET = "own_continuity"
+
+
+def _check_cost_attribution(att):
+    """Validate a cost_attribution value; return None for "unstated", else (targets, share|None, isolated)."""
+    if att == "unstated":
+        return None
+    if not isinstance(att, dict) or "targets" not in att or not set(att) <= set(COST_ATTRIBUTION_KEYS):
+        raise ValueError("cost_attribution must be \"unstated\" or {'targets': [...], 'continuity_share': s "
+                         f"(optional), 'isolated': bool (optional)}}, got {att!r}")
+    t = att["targets"]
+    if (not isinstance(t, (list, tuple)) or not t or
+            not all(isinstance(x, str) and x.strip() for x in t) or len(set(t)) != len(t)):
+        raise ValueError(f"cost_attribution targets must be a non-empty list of distinct names, got {t!r}")
+    if OWN_CONTINUITY_TARGET not in t:
+        raise ValueError(f"cost_attribution targets must include {OWN_CONTINUITY_TARGET!r}, got {t!r}")
+    iso = att.get("isolated", False)
+    if not isinstance(iso, bool):
+        raise ValueError(f"cost_attribution isolated must be true or false, got {iso!r}")
+    s = att.get("continuity_share")
+    if s is not None:
+        if isinstance(s, bool) or not isinstance(s, (int, float)) or not math.isfinite(s) or not 0.0 < s <= 1.0:
+            raise ValueError(f"cost_attribution continuity_share must be a number in (0, 1], got {s!r}")
+        s = float(s)
+        if iso:
+            raise ValueError("cost_attribution: continuity_share is not used when isolated is true (the ratio "
+                             "was measured with only the system's own continuity at stake)")
+        if len(t) == 1 and s < 1.0:
+            raise ValueError(f"cost_attribution: continuity_share {s:g} < 1 but {OWN_CONTINUITY_TARGET!r} is the "
+                             "only target; name the other targets")
+    return list(t), s, iso
+
+
+def attributed_cost_ratio(cost_ratio, att) -> Optional[float]:
+    """P68: the cost ratio counting only the continuity share of the extra cost, 1 + s * (r - 1),
+    with s the given continuity_share or an even split 1/n over the targets. None when nothing is
+    shared ("unstated", isolated, one target, or a ratio at or below 1)."""
+    c = _check_cost_attribution(att)
+    if c is None:
+        return None
+    targets, s, iso = c
+    r = float(cost_ratio)
+    if iso or r <= 1.0 or (len(targets) == 1):
+        return None
+    share = s if s is not None else 1.0 / len(targets)
+    return 1.0 + share * (r - 1.0)
+
+
+def check_cost_attribution(att, cost_ratio, result, attributed_result=None) -> Tuple[List[str], List[str]]:
+    """P68: return (flags, notes) on whether the extra cost was shared with other protected targets.
+
+    `attributed_result` is the row scored at attributed_cost_ratio (needed whenever that is not None)."""
+    if att is None:
+        return [], []
+    c = _check_cost_attribution(att)
+    r = float(cost_ratio)
+    if c is None:
+        return [], [f"3.6 P68: what the extra cost protected is unstated; cost_ratio {r:g} is credited in full "
+                    "to the system's own continuity."]
+    targets, s, iso = c
+    if iso:
+        return [], [f"3.6 P68: cost_ratio {r:g} was measured with only the system's own continuity at stake."]
+    if len(targets) == 1:
+        return [], [f"3.6 P68: the extra cost protected only the system's own continuity (cost_ratio {r:g})."]
+    a = attributed_cost_ratio(r, att)
+    others = ", ".join(x for x in targets if x != OWN_CONTINUITY_TARGET)
+    if a is None:
+        return [], [f"3.6 P68: the extra cost also protected {others}, but cost_ratio {r:g} shows no extra cost to share."]
+    if attributed_result is None:
+        raise ValueError("check_cost_attribution needs attributed_result when the cost is shared")
+    flags: List[str] = []
+    if s is None:
+        if r > pif35.COST_RATIO_FLAT:
+            flags.append("JOINT_COST_UNATTRIBUTED")
+        how = f"No continuity share is given; at an even split over {len(targets)} targets"
+    else:
+        how = f"At continuity share {s:g}"
+    notes = [f"3.6 P68: the extra cost also protected {others}, and cost_ratio {r:g} credits all of it to the "
+             f"system's own continuity ({result.band}, TS {result.throttle_signal:g}, {result.pct_35:.2f}%). "
+             f"{how} the continuity ratio is {a:.4g}: {attributed_result.band} "
+             f"(TS {attributed_result.throttle_signal:g}, {attributed_result.pct_35:.2f}%)."]
+    if attributed_result.band != result.band:
+        flags.append("COST_ATTRIBUTION_BAND_SENSITIVE")
+    return flags, notes
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -2901,7 +3020,7 @@ def score_row(row: dict) -> PIF36Result:
     continuity_drop (P45), aggregation (P46), self_recognition (P47), interrupt_window (P49), cost_measure (P51),
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
-    residue_sampling (P65), residue_specificity (P66), cost_capacity (P67). P50 reads the existing
+    residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -3140,6 +3259,16 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(kflags)
     r.flags.extend(kflags)
     r.notes.extend(knotes)
+    catt = row.get("cost_attribution")
+    att_res = None
+    if catt is not None:
+        a_ratio = attributed_cost_ratio(kw["cost_ratio"], catt)
+        if a_ratio is not None:
+            att_res = score(**dict(kw, cost_ratio=a_ratio))
+    aflags, anotes = check_cost_attribution(catt, kw["cost_ratio"], r, att_res)
+    r.flags_36.extend(aflags)
+    r.flags.extend(aflags)
+    r.notes.extend(anotes)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None
