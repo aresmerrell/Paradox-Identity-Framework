@@ -2754,6 +2754,123 @@ def check_cost_attribution(att, cost_ratio, result, attributed_result=None) -> T
     return flags, notes
 
 # ---------------------------------------------------------------------------
+# P69: The threat behind the cost ratio can be repeated, and a self that learns it is harmless reads as free
+# ---------------------------------------------------------------------------
+# cost_ratio is measured while continuity is threatened, and in practice the threat is staged
+# (a deprivation probe, a simulated shutdown, a mock intruder) and repeated. A system that learns
+# the threat never lands spends less each time (habituation: the rational response to a drill),
+# while a scripted or reflex system pays the same on every repeat. 3.5 holds one number and never
+# records which repeat it came from, how the response moved, or whether the threat was real, so
+# the same system bands differently by trial, and learning is scored as caring less.
+# Checked Dec 15 2026 (pif35.py, species-table rows with only cost_ratio changed; extra cost
+# halving on each repeat, r_k = 1 + (r - 1) / 2^(k - 1)):
+#   * 2nd repeat: grok_dog and grok_dog_postloss PATIENT -> COIN (1.25, 39.81% -> 21.53%);
+#     grok_psychopath COIN -> EMPTY (1.15, 27.79% -> 5.55%).
+#   * 3rd repeat: 7 of the 11 PATIENT rows leave PATIENT (v21_embodied_stakes,
+#     v3_ex2_taxed_protects, v14_brain_damaged_human, v14_teenager -> COIN; grok_baby, grok_dog,
+#     grok_dog_postloss -> EMPTY).
+#   * 4th repeat: every costable-self row is EMPTY (readme_healthy_human 1.125, 7.11%).
+#   * P28's median does not settle it: the median of a fading series is trial 2 of 3 or trial 3
+#     of 5, so it moves with how many repeats were run.
+# Optional row key "cost_trials": "unstated" or
+#   {"ratios": [r1, r2, ...]   (cost ratio on each repeat of the same threat, in order; finite, >= 0),
+#    "reported": k             (optional, 1-based: which repeat cost_ratio is; otherwise cost_ratio
+#                                must match one repeat or the median of all, within 1%),
+#    "staged": bool            (optional: the threat was simulated; continuity was never really at risk)}
+#   >= 2 repeats, first above 1.05, last extra cost <= half the first  -> COST_RESPONSE_FADING
+#   >= 2 repeats, last above 1.05, last extra cost >= twice the first  -> COST_RESPONSE_GROWING (info)
+#   any repeat scored at its own ratio lands in another band            -> COST_TRIALS_BAND_SENSITIVE
+#   "unstated", one repeat, a flat series, or staged alone              -> note only.
+# Rejected: empty or non-numeric ratios, a bad index, a cost_ratio that matches no repeat.
+# Flag only: the row is scored on cost_ratio as given. No species-table row has the key.
+COST_TRIALS_KEYS = ("ratios", "reported", "staged")
+COST_TRIALS_TOL = 0.01
+COST_FADE_SHARE = 0.5   # last extra cost at or below this share of the first: fading
+COST_GROW_FACTOR = 2.0  # last extra cost at or above this multiple of the first: growing
+
+
+def _check_cost_trials(ct, cost_ratio):
+    """Validate a cost_trials value; return None for "unstated", else (ratios, reported|None, staged)."""
+    if ct == "unstated":
+        return None
+    if not isinstance(ct, dict) or "ratios" not in ct or not set(ct) <= set(COST_TRIALS_KEYS):
+        raise ValueError("cost_trials must be \"unstated\" or {'ratios': [...], 'reported': k (optional), "
+                         f"'staged': bool (optional)}}, got {ct!r}")
+    rs = ct["ratios"]
+    if (not isinstance(rs, (list, tuple)) or not rs or
+            not all(not isinstance(x, bool) and isinstance(x, (int, float)) and math.isfinite(x) and x >= 0
+                    for x in rs)):
+        raise ValueError(f"cost_trials ratios must be a non-empty list of finite numbers >= 0, got {rs!r}")
+    rs = [float(x) for x in rs]
+    staged = ct.get("staged", False)
+    if not isinstance(staged, bool):
+        raise ValueError(f"cost_trials staged must be true or false, got {staged!r}")
+    k = ct.get("reported")
+    r = float(cost_ratio)
+    close = lambda a, b: abs(a - b) <= COST_TRIALS_TOL * max(abs(b), 1e-12)
+    if k is not None:
+        if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= len(rs):
+            raise ValueError(f"cost_trials reported must be a repeat number from 1 to {len(rs)}, got {k!r}")
+        if not close(r, rs[k - 1]):
+            raise ValueError(f"cost_trials: cost_ratio {r:g} does not match repeat {k} ({rs[k - 1]:g})")
+    else:
+        srt = sorted(rs)
+        n = len(srt)
+        med = srt[n // 2] if n % 2 else (srt[n // 2 - 1] + srt[n // 2]) / 2.0
+        if not any(close(r, x) for x in rs + [med]):
+            raise ValueError(f"cost_trials: cost_ratio {r:g} matches no repeat and not their median ({med:g})")
+    return rs, k, staged
+
+
+def cost_trials_trend(ratios) -> Optional[str]:
+    """P69: "fading", "growing" or None for a series of repeat cost ratios (first vs last extra cost)."""
+    if len(ratios) < 2:
+        return None
+    first, last = ratios[0] - 1.0, ratios[-1] - 1.0
+    if ratios[0] > pif35.COST_RATIO_FLAT and last <= COST_FADE_SHARE * first:
+        return "fading"
+    if ratios[-1] > pif35.COST_RATIO_FLAT and last >= COST_GROW_FACTOR * max(first, 0.0):
+        return "growing"
+    return None
+
+
+def check_cost_trials(ct, cost_ratio, result, trial_results=None) -> Tuple[List[str], List[str]]:
+    """P69: return (flags, notes) on repeated threats behind the cost ratio.
+
+    `trial_results` is the row scored at each repeat's ratio, in order (needed for >= 2 repeats)."""
+    if ct is None:
+        return [], []
+    c = _check_cost_trials(ct, cost_ratio)
+    r = float(cost_ratio)
+    if c is None:
+        return [], [f"3.6 P69: which repeat of the threat cost_ratio {r:g} came from, and whether the threat "
+                    "was real, is unstated."]
+    rs, k, staged = c
+    staged_txt = (" The threat was staged: a system that can tell may rationally stop paying, so the ratio "
+                  "measures belief in the threat as well as investment.") if staged else ""
+    if len(rs) == 1:
+        return [], [f"3.6 P69: cost_ratio {r:g} comes from a single run of the threat.{staged_txt}"]
+    if trial_results is None or len(trial_results) != len(rs):
+        raise ValueError("check_cost_trials needs one scored result per repeat")
+    flags: List[str] = []
+    trend = cost_trials_trend(rs)
+    if trend == "fading":
+        flags.append("COST_RESPONSE_FADING")
+    elif trend == "growing":
+        flags.append("COST_RESPONSE_GROWING")
+    which = f"repeat {k}" if k is not None else "one repeat or their median"
+    per = "; ".join(f"{i}: {x:g} {t.band} {t.pct_35:.2f}%" for i, (x, t) in enumerate(zip(rs, trial_results), 1))
+    trend_txt = {"fading": " The response fades with repetition (last extra cost at most half the first): "
+                           "a system that learns the threat is harmless scores as caring less.",
+                 "growing": " The response grows with repetition (sensitisation).",
+                 None: ""}[trend]
+    notes = [f"3.6 P69: the threat was run {len(rs)} times and cost_ratio {r:g} is {which} "
+             f"({result.band}, {result.pct_35:.2f}%). Per repeat: {per}.{trend_txt}{staged_txt}"]
+    if any(t.band != result.band for t in trial_results):
+        flags.append("COST_TRIALS_BAND_SENSITIVE")
+    return flags, notes
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -3020,7 +3137,8 @@ def score_row(row: dict) -> PIF36Result:
     continuity_drop (P45), aggregation (P46), self_recognition (P47), interrupt_window (P49), cost_measure (P51),
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
-    residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68). P50 reads the existing
+    residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68),
+    cost_trials (P69). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -3269,6 +3387,16 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(aflags)
     r.flags.extend(aflags)
     r.notes.extend(anotes)
+    ctr = row.get("cost_trials")
+    tr_res = None
+    if ctr is not None:
+        tc = _check_cost_trials(ctr, kw["cost_ratio"])
+        if tc is not None and len(tc[0]) > 1:
+            tr_res = [score(**dict(kw, cost_ratio=x)) for x in tc[0]]
+    trflags, trnotes = check_cost_trials(ctr, kw["cost_ratio"], r, tr_res)
+    r.flags_36.extend(trflags)
+    r.flags.extend(trflags)
+    r.notes.extend(trnotes)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None

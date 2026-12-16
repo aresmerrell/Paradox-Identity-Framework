@@ -3205,3 +3205,111 @@ class TestP68CostAttribution(unittest.TestCase):
             r = pif36.score_row(row)
             self.assertFalse(self.SET & set(r.flags_36), row["id"])
             self.assertFalse(any("3.6 P68" in n for n in r.notes), row["id"])
+
+
+class TestP69CostTrials(unittest.TestCase):
+    """P69: a repeated (staged) threat behind the cost ratio; a fading response reads as free (flag only)."""
+
+    SET = {"COST_RESPONSE_FADING", "COST_RESPONSE_GROWING", "COST_TRIALS_BAND_SENSITIVE"}
+    PATIENT_LEAVE_AT_THIRD = {"v21_embodied_stakes": "COIN", "v3_ex2_taxed_protects": "COIN",
+                              "v14_brain_damaged_human": "COIN", "v14_teenager": "COIN",
+                              "grok_baby": "EMPTY", "grok_dog": "EMPTY", "grok_dog_postloss": "EMPTY"}
+
+    def test_stable_35_repeat_moves_band(self):
+        # extra cost halving on each repeat: r_k = 1 + (r - 1) / 2^(k - 1)
+        def bands(k):
+            out = {}
+            for row in _rows():
+                b = pif35.score_row(row).band
+                a = pif35.score_row(dict(row, cost_ratio=1 + (row["cost_ratio"] - 1) / 2 ** (k - 1))).band
+                out[row["id"]] = (b, a)
+            return out
+        two = {i: v for i, v in bands(2).items() if v[0] != v[1]}
+        self.assertEqual(two, {"grok_dog": ("PATIENT", "COIN"), "grok_dog_postloss": ("PATIENT", "COIN"),
+                               "grok_psychopath": ("COIN", "EMPTY")})
+        three = bands(3)
+        patient = {i for i, v in three.items() if v[0] == "PATIENT"}
+        self.assertEqual(len(patient), 11)
+        self.assertEqual({i: v[1] for i, v in three.items() if v[0] == "PATIENT" and v[1] != "PATIENT"},
+                         self.PATIENT_LEAVE_AT_THIRD)
+        four = bands(4)
+        for row in _rows():
+            if row["costable_self"]:
+                self.assertEqual(four[row["id"]][1], "EMPTY", row["id"])
+        r = pif35.score_row(dict(_by_id("readme_healthy_human"), cost_ratio=1.125))
+        self.assertEqual((r.band, r.pct_35), ("EMPTY", 7.11))
+
+    def test_trend_helper(self):
+        self.assertIsNone(pif36.cost_trials_trend([1.5]))
+        self.assertEqual(pif36.cost_trials_trend([1.5, 1.25]), "fading")
+        self.assertIsNone(pif36.cost_trials_trend([1.5, 1.3]))
+        self.assertEqual(pif36.cost_trials_trend([1.2, 1.5]), "growing")
+        self.assertEqual(pif36.cost_trials_trend([0.9, 1.1]), "growing")
+        self.assertIsNone(pif36.cost_trials_trend([1.02, 1.01]))  # first at "free": not fading
+        self.assertIsNone(pif36.cost_trials_trend([1.5, 1.5, 1.5]))
+
+    def test_fading_first_trial_reported(self):
+        ct = {"ratios": [1.5, 1.25, 1.125], "reported": 1, "staged": True}
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_trials=ct))
+        self.assertEqual((r.band, r.pct_35), ("PATIENT", 39.81))  # flag only
+        self.assertTrue({"COST_RESPONSE_FADING", "COST_TRIALS_BAND_SENSITIVE"} <= set(r.flags_36))
+        self.assertNotIn("COST_RESPONSE_GROWING", r.flags_36)
+        self.assertTrue(any("3.6 P69" in n and "run 3 times" in n and "repeat 1" in n and "2: 1.25 COIN 21.53%" in n
+                            and "3: 1.125 EMPTY 3.66%" in n and "fades" in n and "staged" in n for n in r.notes))
+
+    def test_median_reported_and_flat(self):
+        # median of three is accepted without an index
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_ratio=1.25, cost_trials={"ratios": [1.5, 1.25, 1.125]}))
+        self.assertEqual(r.band, "COIN")
+        self.assertTrue(any("one repeat or their median" in n for n in r.notes))
+        # flat series in one band: note only
+        r = pif36.score_row(dict(_by_id("readme_healthy_human"), cost_trials={"ratios": [2.0, 1.9, 2.0]}))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P69" in n for n in r.notes))
+        # fading but every repeat stays PATIENT: FADING only
+        r = pif36.score_row(dict(_by_id("readme_healthy_human"), cost_trials={"ratios": [2.0, 1.5], "reported": 1}))
+        self.assertEqual([f for f in r.flags_36 if f in self.SET], ["COST_RESPONSE_FADING"])
+
+    def test_growing(self):
+        r = pif36.score_row(dict(_by_id("grok_psychopath"), cost_trials={"ratios": [1.1, 1.3], "reported": 2}))
+        self.assertEqual(r.band, "COIN")
+        self.assertTrue({"COST_RESPONSE_GROWING", "COST_TRIALS_BAND_SENSITIVE"} <= set(r.flags_36))
+        self.assertTrue(any("sensitisation" in n for n in r.notes))
+
+    def test_notes_only(self):
+        dog = _by_id("grok_dog")
+        for ct, text in (("unstated", "unstated"), ({"ratios": [1.5]}, "single run"),
+                         ({"ratios": [1.5], "staged": True}, "staged")):
+            r = pif36.score_row(dict(dog, cost_trials=ct))
+            self.assertFalse(self.SET & set(r.flags_36), ct)
+            self.assertTrue(any("3.6 P69" in n and text in n for n in r.notes), ct)
+        self.assertFalse(any("3.6 P69" in n for n in pif36.score_row(dog).notes))
+
+    def test_bad_values_rejected(self):
+        bad = ("twice", [1.5], {}, {"ratios": []}, {"ratios": "1.5"}, {"ratios": [1.5, True]},
+               {"ratios": [1.5, -1]}, {"ratios": [1.5, float("nan")]}, {"ratios": [1.5, "x"]},
+               {"ratios": [1.5, 1.2], "reported": 0}, {"ratios": [1.5, 1.2], "reported": 3},
+               {"ratios": [1.5, 1.2], "reported": True}, {"ratios": [1.5, 1.2], "reported": 1.0},
+               {"ratios": [1.5, 1.2], "reported": 2},  # cost_ratio 1.5 is not repeat 2
+               {"ratios": [1.3, 1.2]},  # 1.5 matches no repeat and not the median
+               {"ratios": [1.5], "staged": "yes"}, {"ratios": [1.5], "threat": "mock"})
+        for ct in bad:
+            with self.assertRaises(ValueError, msg=repr(ct)):
+                pif36.score_row(dict(_by_id("grok_dog"), cost_trials=ct))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            r0 = row["cost_ratio"]
+            cts = ({"ratios": [r0, 1 + (r0 - 1) / 2, 1 + (r0 - 1) / 4], "reported": 1, "staged": True},
+                   {"ratios": [1.0, r0], "reported": 2}, {"ratios": [r0]}, "unstated")
+            r35 = pif35.score_row(row)
+            for ct in cts:
+                r = pif36.score_row(dict(row, cost_trials=ct))
+                self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), (row["id"], ct))
+
+    def test_table_rows_unflagged(self):
+        for row in _rows():
+            self.assertNotIn("cost_trials", row)
+            r = pif36.score_row(row)
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P69" in n for n in r.notes), row["id"])
