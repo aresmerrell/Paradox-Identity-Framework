@@ -585,6 +585,32 @@ class TestCostAttributionPinned(unittest.TestCase):
             self.assertNotIn("cost_attribution", row)  # no row records what the extra cost protected
 
 
+class TestCostTrialsPinned(unittest.TestCase):
+    """3.5 behaviour pinned (P69): the cost ratio is one number; which repeat of a (staged) threat it came
+    from is not recorded, and a response that fades with repetition reads as caring less."""
+
+    def test_fading_response_drops_band(self):
+        rows = {r["id"]: r for r in TABLE["rows"]}
+
+        def repeat(row, k):  # extra cost halving on each repeat
+            return pif35.score_row(dict(row, cost_ratio=1 + (row["cost_ratio"] - 1) / 2 ** (k - 1)))
+
+        for rid in ("grok_dog", "grok_dog_postloss"):
+            self.assertEqual(repeat(rows[rid], 1).band, "PATIENT")
+            r = repeat(rows[rid], 2)
+            self.assertEqual((r.band, r.pct_35), ("COIN", 21.53), rid)
+        base = {rid: pif35.score_row(row).band for rid, row in rows.items()}
+        third = {rid: repeat(row, 3).band for rid, row in rows.items()}
+        self.assertEqual(sum(base[k] == "PATIENT" and third[k] != "PATIENT" for k in rows), 7)
+        for row in TABLE["rows"]:
+            if row["costable_self"]:
+                self.assertEqual(repeat(row, 4).band, "EMPTY", row["id"])
+        r = repeat(rows["readme_healthy_human"], 4)
+        self.assertEqual((r.band, r.pct_35), ("EMPTY", 7.11))
+        for row in TABLE["rows"]:
+            self.assertNotIn("cost_trials", row)  # no row records which repeat its cost came from
+
+
 class TestTimeScalePinned(unittest.TestCase):
     """3.5 behaviour pinned (P64): the residue limits are clock hours for every system, whatever its pace of life."""
 
