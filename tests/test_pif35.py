@@ -695,5 +695,34 @@ class TestTargetSpecificityPinned(unittest.TestCase):
         self.assertEqual((r.band, r.residue["status"]), ("COIN", "NONE"))  # on = off: no specific mark
 
 
+class TestResidueMeasurePinned(unittest.TestCase):
+    """3.5 behaviour pinned (P70): the residue series is one measure (channel); which one, and how many were
+    recorded, is not stored, and another honest channel can decide the band."""
+
+    def test_channel_decides_band(self):
+        rows = {r["id"]: r for r in TABLE["rows"]}
+
+        def channel(row, k):  # the row's own curve at a share k of its size, same times
+            return pif35.score_row(dict(row, residue_series=[[t, round(min(1.0, y * k), 4)] for t, y in row["residue_series"]]))
+
+        base = {rid: pif35.score_row(row) for rid, row in rows.items()}
+        patient = {rid for rid, r in base.items() if r.band == "PATIENT"}
+        self.assertEqual(len(patient), 11)
+        at8 = {rid for rid in patient if channel(rows[rid], 0.8).band == "COIN"}
+        self.assertEqual(at8, patient - {"v3_ex2_taxed_protects", "grok_dog_postloss"})
+        r = channel(rows["grok_dog"], 0.8)
+        self.assertEqual((r.band, r.residue["delta_0"], r.pct_35), ("COIN", 0.52, 39.81))
+        self.assertTrue(all(channel(rows[rid], 0.7).band == "COIN" for rid in patient))
+        self.assertEqual(channel(rows["v21_interrupt_messy_no_body"], 0.6).band, "EMPTY")
+        for rid in ("readme_overheating_grok", "git_v2_overheating_grok_vector", "v14_whole_hive", "grok_octopus"):
+            self.assertEqual(base[rid].band, "COIN", rid)
+            self.assertEqual(channel(rows[rid], 1.3).band, "PATIENT", rid)
+        pl = rows["grok_dog_postloss"]
+        r = pif35.score_row(dict(pl, residue_series=pif35.residue_series_from_curve(0.85, 0.07, [t for t, _ in pl["residue_series"]])))
+        self.assertEqual((r.band, r.residue["delta_0"], r.residue["rule4_pass"]), ("COIN", 0.85, False))
+        for row in TABLE["rows"]:
+            self.assertNotIn("residue_measure", row)  # no row records which measure its residue came from
+
+
 if __name__ == "__main__":
     unittest.main()
