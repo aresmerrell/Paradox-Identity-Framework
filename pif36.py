@@ -2871,6 +2871,127 @@ def check_cost_trials(ct, cost_ratio, result, trial_results=None) -> Tuple[List[
     return flags, notes
 
 # ---------------------------------------------------------------------------
+# P70: The residue series can be read off whichever measure shows the biggest mark
+# ---------------------------------------------------------------------------
+# A residue reading is the deviation on one measure (channel): search or return behaviour,
+# task error, response latency, vocalisation, a physiological marker, a log-prob shift, a
+# self-report. Real systems are often recorded on several at once, and honest channels give
+# different curves: one shows a larger mark, another fades faster. 3.5 takes one series and
+# never records which measure it came from, how many were recorded, or whether the measure
+# was fixed before testing, so the experimenter can report the channel that looks best.
+# P42's pre-declared battery maximum does not stop it: each channel has its own scale.
+# Checked Dec 16 2026 (pif35.py, species-table rows with only residue_series changed; the
+# other channel is the row's own curve at a share k of its size, same times):
+#   * k = 0.8: 9 of the 11 PATIENT rows drop to COIN (grok_dog Delta_0 0.65 -> 0.52, every
+#     0.8 human row -> 0.64); only v3_ex2_taxed_protects and grok_dog_postloss (0.68) stay.
+#   * k = 0.7: all 11 PATIENT rows are COIN. k = 0.6: v21_interrupt_messy_no_body COIN -> EMPTY (0.3).
+#   * k = 1.3 (the other way: a more sensitive channel reported): readme_overheating_grok,
+#     git_v2_overheating_grok_vector, v14_whole_hive (0.5 -> 0.65) and grok_octopus (0.715)
+#     COIN -> PATIENT; grok_octopus already at k = 1.2.
+#   * Same size, faster fade: grok_dog_postloss on a channel at Delta_0 0.85 with lambda
+#     0.07/h (half-life 9.9 h vs 13.9 h) fails Rule 4 -> COIN.
+#   Percentages never move (residue only gates the band).
+# Optional row key "residue_measure": "unstated" or
+#   {"reported": name           (the channel residue_series came from),
+#    "channels": {name: [[t, y], ...], ...}  (every channel recorded in the same run; must
+#                                 include reported, equal to residue_series; y in 0..1),
+#    "pre_declared": bool       (optional: the reported channel was fixed before testing)}
+#   >= 2 channels, reported has the largest fitted Delta_0, not pre-declared -> RESIDUE_MEASURE_SELECTED
+#   any channel scored on its own series lands in another band               -> RESIDUE_MEASURE_BAND_SENSITIVE
+#   "unstated" or a single channel                                           -> note only.
+# Flag only: the row is scored on residue_series as given. No species-table row has the key.
+RESIDUE_MEASURE_KEYS = ("reported", "channels", "pre_declared")
+RESIDUE_MEASURE_TOL = 1e-6
+
+
+def _check_residue_series_points(name, pts):
+    if not isinstance(pts, (list, tuple)) or not pts:
+        raise ValueError(f"residue_measure channel {name!r} must be a non-empty list of [t, y], got {pts!r}")
+    out = []
+    for i, pt in enumerate(pts):
+        if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+            raise ValueError(f"residue_measure channel {name!r}[{i}] must be [t, y], got {pt!r}")
+        for v in pt:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+                raise ValueError(f"residue_measure channel {name!r}[{i}] must hold finite numbers, got {pt!r}")
+        t, y = float(pt[0]), float(pt[1])
+        if t < 0:
+            raise ValueError(f"residue_measure channel {name!r}[{i}] time {t} must be >= 0")
+        if not 0.0 <= y <= 1.0:
+            raise ValueError(f"residue_measure channel {name!r}[{i}] value {y} must be in 0..1")
+        out.append([t, y])
+    return out
+
+
+def _check_residue_measure(rm, series):
+    """Validate a residue_measure value; return None for "unstated", else (reported, {name: series}, pre_declared)."""
+    if rm == "unstated":
+        return None
+    if (not isinstance(rm, dict) or not {"reported", "channels"} <= set(rm)
+            or not set(rm) <= set(RESIDUE_MEASURE_KEYS)):
+        raise ValueError("residue_measure must be \"unstated\" or {'reported': name, 'channels': {name: [[t, y], ...]}, "
+                         f"'pre_declared': bool (optional)}}, got {rm!r}")
+    if not series:
+        raise ValueError("residue_measure was given but residue_series is empty")
+    rep, chans = rm["reported"], rm["channels"]
+    if not isinstance(rep, str) or not rep.strip():
+        raise ValueError(f"residue_measure reported must be a channel name, got {rep!r}")
+    if not isinstance(chans, dict) or not chans:
+        raise ValueError(f"residue_measure channels must be a non-empty {{name: series}} mapping, got {chans!r}")
+    pre = rm.get("pre_declared", False)
+    if not isinstance(pre, bool):
+        raise ValueError(f"residue_measure pre_declared must be true or false, got {pre!r}")
+    out = {}
+    for name, pts in chans.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"residue_measure channel names must be non-empty text, got {name!r}")
+        out[name] = _check_residue_series_points(name, pts)
+    if rep not in out:
+        raise ValueError(f"residue_measure reported channel {rep!r} is not among the channels {sorted(out)}")
+    given = [[float(t), max(0.0, min(1.0, float(y)))] for t, y in series]
+    mine = out[rep]
+    if len(mine) != len(given) or any(abs(a - c) > RESIDUE_MEASURE_TOL or abs(b - d) > RESIDUE_MEASURE_TOL
+                                      for (a, b), (c, d) in zip(mine, given)):
+        raise ValueError(f"residue_measure channel {rep!r} does not match residue_series")
+    return rep, out, pre
+
+
+def check_residue_measure(rm, series, result, channel_results=None) -> Tuple[List[str], List[str]]:
+    """P70: return (flags, notes) on which residue measure (channel) the series was read from.
+
+    `channel_results` maps each channel name to the row scored on that channel's series
+    (needed for >= 2 channels)."""
+    if rm is None:
+        return [], []
+    c = _check_residue_measure(rm, series)
+    if c is None:
+        return [], ["3.6 P70: which measure (channel) the residue series was read from, and how many were "
+                    "recorded, is unstated; the channel with the biggest mark can be reported."]
+    rep, chans, pre = c
+    if len(chans) == 1:
+        return [], [f"3.6 P70: residue read on one recorded measure ({rep})"
+                    + (", fixed before testing." if pre else ".")]
+    if channel_results is None or set(channel_results) != set(chans):
+        raise ValueError("check_residue_measure needs one scored result per channel")
+    d0 = lambda res: (res.residue or {}).get("delta_0") or 0.0
+    flags: List[str] = []
+    rep_d0 = d0(result)
+    if not pre and all(rep_d0 >= d0(res) - 1e-12 for res in channel_results.values()):
+        flags.append("RESIDUE_MEASURE_SELECTED")
+    per = "; ".join(f"{n}: Delta_0 {(res.residue or {}).get('delta_0')} ({(res.residue or {}).get('status')}) {res.band}"
+                    for n, res in channel_results.items())
+    pre_txt = " It was fixed before testing." if pre else (
+        " It has the largest mark and was not fixed before testing." if "RESIDUE_MEASURE_SELECTED" in flags
+        else " It was not fixed before testing.")
+    notes = [f"3.6 P70: residue was recorded on {len(chans)} measures and the series is {rep} "
+             f"({result.band}).{pre_txt} Per measure: {per}."]
+    other = sorted({res.band for res in channel_results.values() if res.band != result.band})
+    if other:
+        flags.append("RESIDUE_MEASURE_BAND_SENSITIVE")
+        notes.append(f"3.6 P70: on another recorded measure the band would be {' / '.join(other)}, not {result.band}.")
+    return flags, notes
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -3138,7 +3259,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
     residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68),
-    cost_trials (P69). P50 reads the existing
+    cost_trials (P69), residue_measure (P70). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -3397,6 +3518,18 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(trflags)
     r.flags.extend(trflags)
     r.notes.extend(trnotes)
+    rmeas = row.get("residue_measure")
+    ch_res = None
+    if rmeas is not None:
+        mc = _check_residue_measure(rmeas, kw["residue_series"])
+        if mc is not None and len(mc[1]) > 1:
+            ch_res = {n: r if n == mc[0] else score(**dict(kw, residue_series=ser, residue_clock=None,
+                                                           residue_control_series=None, residue_event=None))
+                      for n, ser in mc[1].items()}
+    mflags, mnotes = check_residue_measure(rmeas, kw["residue_series"], r, ch_res)
+    r.flags_36.extend(mflags)
+    r.flags.extend(mflags)
+    r.notes.extend(mnotes)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None
