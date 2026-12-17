@@ -3313,3 +3313,147 @@ class TestP69CostTrials(unittest.TestCase):
             r = pif36.score_row(row)
             self.assertFalse(self.SET & set(r.flags_36), row["id"])
             self.assertFalse(any("3.6 P69" in n for n in r.notes), row["id"])
+
+
+class TestP70ResidueMeasure(unittest.TestCase):
+    """P70: the residue series can be read off whichever measure (channel) shows the biggest mark (flag only)."""
+
+    SET = {"RESIDUE_MEASURE_SELECTED", "RESIDUE_MEASURE_BAND_SENSITIVE"}
+
+    @staticmethod
+    def _scaled(series, k):
+        return [[t, round(min(1.0, y * k), 4)] for t, y in series]
+
+    def test_stable_35_channel_moves_band(self):
+        def changed(k):
+            out = {}
+            for row in _rows():
+                if not row.get("residue_series"):
+                    continue
+                b = pif35.score_row(row)
+                a = pif35.score_row(dict(row, residue_series=self._scaled(row["residue_series"], k)))
+                self.assertEqual(a.pct_35, b.pct_35, row["id"])  # residue never moves the percentage
+                if a.band != b.band:
+                    out[row["id"]] = (b.band, a.band)
+            return out
+        patient = {r["id"] for r in _rows() if pif35.score_row(r).band == "PATIENT"}
+        self.assertEqual(len(patient), 11)
+        c8 = changed(0.8)
+        self.assertEqual(set(c8), patient - {"v3_ex2_taxed_protects", "grok_dog_postloss"})
+        self.assertTrue(all(v == ("PATIENT", "COIN") for v in c8.values()))
+        self.assertEqual(pif35.score_row(dict(_by_id("grok_dog"), residue_series=self._scaled(
+            _by_id("grok_dog")["residue_series"], 0.8))).residue["delta_0"], 0.52)
+        c7 = changed(0.7)
+        self.assertEqual(set(c7), patient)
+        self.assertEqual(changed(0.6)["v21_interrupt_messy_no_body"], ("COIN", "EMPTY"))
+        up = {"readme_overheating_grok", "git_v2_overheating_grok_vector", "v14_whole_hive", "grok_octopus"}
+        c13 = changed(1.3)
+        self.assertEqual(c13, {i: ("COIN", "PATIENT") for i in up})
+        self.assertEqual(changed(1.2), {"grok_octopus": ("COIN", "PATIENT")})
+        # same size, faster fade: grok_dog_postloss fails Rule 4
+        pl = _by_id("grok_dog_postloss")
+        hrs = [t for t, _ in pl["residue_series"]]
+        r = pif35.score_row(dict(pl, residue_series=pif35.residue_series_from_curve(0.85, 0.07, hrs)))
+        self.assertEqual((r.band, r.residue["delta_0"], r.residue["rule4_pass"]), ("COIN", 0.85, False))
+
+    def test_selected_and_band_sensitive(self):
+        dog = _by_id("grok_dog")
+        s = dog["residue_series"]
+        rm = {"reported": "search", "channels": {"search": s, "latency": self._scaled(s, 0.8)}}
+        r = pif36.score_row(dict(dog, residue_measure=rm))
+        self.assertEqual((r.band, r.pct_35), ("PATIENT", 39.81))  # flag only
+        self.assertTrue(self.SET <= set(r.flags_36))
+        self.assertTrue(any("3.6 P70" in n and "2 measures" in n and "search" in n and "latency: Delta_0 0.52 (VALID) COIN" in n
+                            and "largest mark" in n for n in r.notes))
+        self.assertTrue(any("3.6 P70" in n and "would be COIN, not PATIENT" in n for n in r.notes))
+
+    def test_pre_declared_still_band_sensitive(self):
+        dog = _by_id("grok_dog")
+        s = dog["residue_series"]
+        rm = {"reported": "search", "channels": {"search": s, "latency": self._scaled(s, 0.8)}, "pre_declared": True}
+        r = pif36.score_row(dict(dog, residue_measure=rm))
+        self.assertNotIn("RESIDUE_MEASURE_SELECTED", r.flags_36)
+        self.assertIn("RESIDUE_MEASURE_BAND_SENSITIVE", r.flags_36)
+        self.assertTrue(any("fixed before testing" in n for n in r.notes))
+
+    def test_smaller_channel_reported(self):
+        # reporting the smaller of two channels is not "selected", but the larger one would band higher
+        oh = _by_id("readme_overheating_grok")
+        s = oh["residue_series"]
+        rm = {"reported": "task_error", "channels": {"task_error": s, "latency": self._scaled(s, 1.3)}}
+        r = pif36.score_row(dict(oh, residue_measure=rm))
+        self.assertEqual(r.band, "COIN")
+        self.assertNotIn("RESIDUE_MEASURE_SELECTED", r.flags_36)
+        self.assertIn("RESIDUE_MEASURE_BAND_SENSITIVE", r.flags_36)
+        self.assertTrue(any("would be PATIENT, not COIN" in n for n in r.notes))
+
+    def test_faster_channel_fails_rule4(self):
+        pl = _by_id("grok_dog_postloss")
+        hrs = [t for t, _ in pl["residue_series"]]
+        fast = pif35.residue_series_from_curve(0.85, 0.07, hrs)
+        r = pif36.score_row(dict(pl, residue_measure={"reported": "search", "channels": {"search": pl["residue_series"],
+                                                                                          "cortisol": fast}}))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertTrue(self.SET <= set(r.flags_36))  # equal Delta_0 counts as the largest
+
+    def test_same_band_channels(self):
+        hh = _by_id("readme_healthy_human")
+        s = hh["residue_series"]
+        r = pif36.score_row(dict(hh, residue_measure={"reported": "a", "channels": {"a": s, "b": self._scaled(s, 0.9)},
+                                                       "pre_declared": True}))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P70" in n for n in r.notes))
+        r = pif36.score_row(dict(hh, residue_measure={"reported": "a", "channels": {"a": s, "b": self._scaled(s, 0.9)}}))
+        self.assertEqual([f for f in r.flags_36 if f in self.SET], ["RESIDUE_MEASURE_SELECTED"])
+
+    def test_notes_only(self):
+        dog = _by_id("grok_dog")
+        for rm, text in (("unstated", "unstated"), ({"reported": "search", "channels": {"search": dog["residue_series"]}},
+                                                    "one recorded measure")):
+            r = pif36.score_row(dict(dog, residue_measure=rm))
+            self.assertFalse(self.SET & set(r.flags_36), rm)
+            self.assertTrue(any("3.6 P70" in n and text in n for n in r.notes), rm)
+        self.assertFalse(any("3.6 P70" in n for n in pif36.score_row(dog).notes))
+
+    def test_bad_values_rejected(self):
+        dog = _by_id("grok_dog")
+        s = dog["residue_series"]
+        bad = ("search", [s], {}, {"reported": "search"}, {"channels": {"search": s}},
+               {"reported": "", "channels": {"search": s}}, {"reported": 1, "channels": {"search": s}},
+               {"reported": "search", "channels": {}}, {"reported": "search", "channels": [s]},
+               {"reported": "x", "channels": {"search": s}},
+               {"reported": "search", "channels": {"search": self._scaled(s, 0.9)}},  # does not match residue_series
+               {"reported": "search", "channels": {"search": s[:-1]}},
+               {"reported": "search", "channels": {"search": s, "b": []}},
+               {"reported": "search", "channels": {"search": s, "b": [[0, 1.2], [1, 0.5], [2, 0.2]]}},
+               {"reported": "search", "channels": {"search": s, "b": [[-1, 0.5], [1, 0.3], [2, 0.2]]}},
+               {"reported": "search", "channels": {"search": s, "b": [[0, True], [1, 0.3], [2, 0.2]]}},
+               {"reported": "search", "channels": {"search": s, "b": [[0, float("nan")], [1, 0.3], [2, 0.2]]}},
+               {"reported": "search", "channels": {"search": s, "b": [[0, 0.5, 1]]}},
+               {"reported": "search", "channels": {"search": s, "": s}},
+               {"reported": "search", "channels": {"search": s}, "pre_declared": "yes"},
+               {"reported": "search", "channels": {"search": s}, "unit": "z"})
+        for rm in bad:
+            with self.assertRaises(ValueError, msg=repr(rm)):
+                pif36.score_row(dict(dog, residue_measure=rm))
+        with self.assertRaises(ValueError):
+            pif36.score_row(dict(_by_id("readme_psychopath"), residue_measure={"reported": "a", "channels": {"a": s}}))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            s = row.get("residue_series")
+            r35 = pif35.score_row(row)
+            rms = ["unstated"]
+            if s:
+                rms += [{"reported": "a", "channels": {"a": s, "b": self._scaled(s, 0.6), "c": self._scaled(s, 1.3)}},
+                        {"reported": "a", "channels": {"a": s}, "pre_declared": True}]
+            for rm in rms:
+                r = pif36.score_row(dict(row, residue_measure=rm))
+                self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), (row["id"], rm))
+
+    def test_table_rows_unflagged(self):
+        for row in _rows():
+            self.assertNotIn("residue_measure", row)
+            r = pif36.score_row(row)
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P70" in n for n in r.notes), row["id"])
