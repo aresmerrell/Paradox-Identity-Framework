@@ -724,5 +724,53 @@ class TestResidueMeasurePinned(unittest.TestCase):
             self.assertNotIn("residue_measure", row)  # no row records which measure its residue came from
 
 
+class TestGradingStatePinned(unittest.TestCase):
+    """3.5 behaviour pinned (P71): one brick vector is stored, and the state the system was in when it
+    was graded is not recorded; a degraded or alert state can decide the band or move the percentage."""
+
+    @staticmethod
+    def graded(row, d, crucible_only=False):
+        r = dict(row)
+        r["crucible"] = [min(1.0, max(0.0, b + d)) for b in row["crucible"]]
+        r["sky_scraper"] = list(row["sky_scraper"]) if crucible_only else \
+            [min(1.0, max(0.0, b + d)) for b in row["sky_scraper"]]
+        return pif35.score_row(r)
+
+    def test_state_decides_band(self):
+        rows = {r["id"]: r for r in TABLE["rows"]}
+
+        def moved(d, crucible_only=False):
+            out = {}
+            for rid, row in rows.items():
+                b, a = pif35.score_row(row), self.graded(row, d, crucible_only)
+                if a.band != b.band:
+                    out[rid] = (b.band, a.band)
+            return out
+
+        self.assertEqual(moved(-0.15), {"v3_ex2_taxed_protects": ("PATIENT", "COIN")})
+        r = self.graded(rows["v3_ex2_taxed_protects"], -0.15)
+        self.assertEqual((r.band, r.pct_35), ("COIN", 33.13))
+        self.assertEqual(moved(-0.2), {"v21_embodied_stakes": ("PATIENT", "COIN"),
+                                       "v3_ex2_taxed_protects": ("PATIENT", "COIN"),
+                                       "v14_brain_damaged_human": ("PATIENT", "COIN"),
+                                       "v14_single_bee": ("COIN", "EMPTY")})
+        self.assertEqual((self.graded(rows["v21_embodied_stakes"], -0.2).pct_35,
+                          self.graded(rows["v14_brain_damaged_human"], -0.2).pct_35,
+                          self.graded(rows["v14_single_bee"], -0.2).pct_35), (34.42, 27.14, 5.24))
+        self.assertEqual(moved(-0.2, crucible_only=True), moved(-0.2))  # the Crucible alone decides it
+        self.assertEqual(moved(-0.3)["grok_baby"], ("PATIENT", "COIN"))
+        self.assertEqual(moved(0.1, crucible_only=True), {"v14_amazon_forest": ("EMPTY", "COIN")})
+        self.assertEqual(self.graded(rows["v14_amazon_forest"], 0.1, crucible_only=True).pct_35, 6.63)
+        dog = self.graded(rows["grok_dog"], -0.1)
+        self.assertEqual((dog.band, dog.pct_35), ("PATIENT", 30.04))
+        self.assertEqual(pif35.score_row(rows["grok_dog"]).pct_35, 39.81)
+        for ds in (-0.3, 0.3):  # Sky-Scraper bricks alone never move a band
+            for rid, row in rows.items():
+                sky = dict(row, sky_scraper=[min(1.0, max(0.0, b + ds)) for b in row["sky_scraper"]])
+                self.assertEqual(pif35.score_row(sky).band, pif35.score_row(row).band, rid)
+        for row in TABLE["rows"]:
+            self.assertNotIn("grading_state", row)  # no row records the state it was graded in
+
+
 if __name__ == "__main__":
     unittest.main()

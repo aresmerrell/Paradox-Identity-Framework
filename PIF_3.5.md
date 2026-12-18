@@ -11,6 +11,7 @@ v2.0 README order: **Crucible = bricks 1–5** (1 embodiment, 2 minimal self, 3 
 ## What 3.5 keeps from v2.0
 - 20 bricks, each 0–1. C = Σ bricks 1–5, S = Σ bricks 6–20, M = C/5, total = (C + S·M)/20. Reported unchanged as `pct_v20`.
 - 3.5 accepts any real brick value in 0–1 and declares no grading resolution (no fixed steps such as 0 / 0.5 / 1). The decimals can decide the band: with every brick put on the nearest of 0 / 0.5 / 1, `v21_embodied_stakes` and `v3_ex2_taxed_protects` go PATIENT → COIN (Crucible all 0.5, C_adj 2.4688 < 2.5) and `v14_amazon_forest` goes EMPTY → COIN. See P53 in `PIF_3.6_PATCHES.md`.
+- 3.5 stores one brick vector and does not record the state the system was in when it was graded (tired, hungry, sick, sedated, stressed, mid-update, on a degraded host, under a different prompt), whether that was its usual state, or what the rater happened to see. Bricks graded in a degraded state come out lower, so the state can decide the band: with every brick 0.15 lower, `v3_ex2_taxed_protects` goes PATIENT → COIN (33.13%); with 0.2 lower, `v21_embodied_stakes` and `v14_brain_damaged_human` go PATIENT → COIN and `v14_single_bee` goes COIN → EMPTY; graded 0.1 higher on the Crucible, `v14_amazon_forest` goes EMPTY → COIN. `grok_dog` stays PATIENT at 0.1 lower but goes from 39.81% to 30.04%. Grade in the system's usual state and record it. See P71 in `PIF_3.6_PATCHES.md`.
 
 ## Changes vs v3.0 (`scorer_v3_cost_residue.py`)
 1. **Monotone, smooth ThrottleSignal (retuned Oct 28 per Grok).**
