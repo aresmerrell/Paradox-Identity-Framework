@@ -946,6 +946,112 @@ class TestP57FormGate(unittest.TestCase):
             pif36.score_row(dict(_by_id("v21_interrupt_messy_no_body"), costable_basis="body"))
 
 
+class TestP71GradingState(unittest.TestCase):
+    """P71: brick grades depend on the state the system was in when it was graded (flag only)."""
+
+    SET = {"BRICK_STATE_NOT_USUAL", "BRICK_STATE_BAND_SENSITIVE"}
+
+    @staticmethod
+    def _shift(row, d, crucible_only=False):
+        c = [min(1.0, max(0.0, b + d)) for b in row["crucible"]]
+        s = list(row["sky_scraper"]) if crucible_only else [min(1.0, max(0.0, b + d)) for b in row["sky_scraper"]]
+        return c + s
+
+    def test_stable_35_state_moves_band(self):
+        def moved(d, crucible_only=False):
+            out = {}
+            for row in _rows():
+                b = pif35.score_row(row)
+                a = pif35.score(self._shift(row, d, crucible_only), row["cost_ratio"], row["protects_continuity"],
+                                row["costable_self"], row.get("interrupt_evidence", False), row.get("residue_series"),
+                                row.get("residue_context", "interrupt"))
+                if a.band != b.band:
+                    out[row["id"]] = (b.band, a.band)
+            return out
+        self.assertEqual(moved(-0.15), {"v3_ex2_taxed_protects": ("PATIENT", "COIN")})
+        self.assertEqual(moved(-0.2), {"v21_embodied_stakes": ("PATIENT", "COIN"),
+                                       "v3_ex2_taxed_protects": ("PATIENT", "COIN"),
+                                       "v14_brain_damaged_human": ("PATIENT", "COIN"),
+                                       "v14_single_bee": ("COIN", "EMPTY")})
+        self.assertEqual(moved(-0.2, crucible_only=True), moved(-0.2))
+        self.assertEqual(moved(0.1, crucible_only=True), {"v14_amazon_forest": ("EMPTY", "COIN")})
+
+    def test_not_usual_and_band_sensitive(self):
+        taxed = _by_id("v3_ex2_taxed_protects")
+        gs = {"state": "rested", "usual": True, "other_states": {"tired": self._shift(taxed, -0.15)}}
+        r = pif36.score_row(dict(taxed, grading_state=gs))
+        self.assertEqual((r.band, r.pct_35), ("PATIENT", 50.34))  # flag only
+        self.assertEqual([f for f in r.flags_36 if f in self.SET], ["BRICK_STATE_BAND_SENSITIVE"])
+        self.assertTrue(any("3.6 P71" in n and "tired: COIN 33.13%" in n for n in r.notes))
+        self.assertTrue(any("would be COIN, not PATIENT" in n for n in r.notes))
+        r = pif36.score_row(dict(taxed, grading_state=dict(gs, state="tired", usual=False)))
+        self.assertTrue(self.SET <= set(r.flags_36))
+
+    def test_not_usual_only(self):
+        dog = _by_id("grok_dog")
+        r = pif36.score_row(dict(dog, grading_state={"state": "tired", "usual": False,
+                                                     "other_states": {"rested": self._shift(dog, 0.1)}}))
+        self.assertEqual((r.band, r.pct_35), ("PATIENT", 39.81))
+        self.assertEqual([f for f in r.flags_36 if f in self.SET], ["BRICK_STATE_NOT_USUAL"])
+        self.assertTrue(any("not its usual state" in n for n in r.notes))
+        # percentage moves with the state even when the band holds
+        r = pif36.score_row(dict(dog, grading_state={"state": "rested", "usual": True,
+                                                     "other_states": {"tired": self._shift(dog, -0.1)}}))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("tired: PATIENT 30.04%" in n for n in r.notes))
+
+    def test_alert_state_up(self):
+        af = _by_id("v14_amazon_forest")
+        r = pif36.score_row(dict(af, grading_state={"state": "dormant season",
+                                                    "other_states": {"growing season": self._shift(af, 0.1, True)}}))
+        self.assertEqual(r.band, "EMPTY")
+        self.assertEqual([f for f in r.flags_36 if f in self.SET], ["BRICK_STATE_BAND_SENSITIVE"])
+        self.assertTrue(any("would be COIN, not EMPTY" in n for n in r.notes))
+
+    def test_notes_only(self):
+        dog = _by_id("grok_dog")
+        for gs, text in (("unstated", "unstated"), ({"state": "rested", "usual": True}, "no grading in another state")):
+            r = pif36.score_row(dict(dog, grading_state=gs))
+            self.assertFalse(self.SET & set(r.flags_36), gs)
+            self.assertTrue(any("3.6 P71" in n and text in n for n in r.notes), gs)
+        self.assertFalse(any("3.6 P71" in n for n in pif36.score_row(dog).notes))
+
+    def test_bad_values_rejected(self):
+        dog = _by_id("grok_dog")
+        b = dog["crucible"] + dog["sky_scraper"]
+        bad = ("rested", ["rested"], {}, {"usual": True}, {"state": ""}, {"state": 3},
+               {"state": "rested", "usual": "yes"}, {"state": "rested", "other_states": [b]},
+               {"state": "rested", "other_states": {"tired": b[:19]}},
+               {"state": "rested", "other_states": {"tired": b[:19] + [1.2]}},
+               {"state": "rested", "other_states": {"tired": b[:19] + [-0.1]}},
+               {"state": "rested", "other_states": {"tired": b[:19] + [True]}},
+               {"state": "rested", "other_states": {"tired": b[:19] + [float("nan")]}},
+               {"state": "rested", "other_states": {"tired": "bbbb"}},
+               {"state": "rested", "other_states": {"": b}},
+               {"state": "rested", "when": "today"})
+        for gs in bad:
+            with self.assertRaises(ValueError, msg=repr(gs)):
+                pif36.score_row(dict(dog, grading_state=gs))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            r35 = pif35.score_row(row)
+            for gs in ("unstated", {"state": "tired", "usual": False},
+                       {"state": "rested", "usual": True,
+                        "other_states": {"tired": self._shift(row, -0.3), "alert": self._shift(row, 0.2, True)}}):
+                r = pif36.score_row(dict(row, grading_state=gs))
+                self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), (row["id"], gs))
+
+    def test_table_rows_unflagged(self):
+        for row in _rows():
+            self.assertNotIn("grading_state", row)
+            r35 = pif35.score_row(row)
+            r = pif36.score_row(row)
+            self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P71" in n for n in r.notes), row["id"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

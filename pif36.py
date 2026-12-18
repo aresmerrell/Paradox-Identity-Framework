@@ -2991,6 +2991,102 @@ def check_residue_measure(rm, series, result, channel_results=None) -> Tuple[Lis
         notes.append(f"3.6 P70: on another recorded measure the band would be {' / '.join(other)}, not {result.band}.")
     return flags, notes
 
+
+# ---------------------------------------------------------------------------
+# P71: Brick grades depend on the state the system was in when it was graded
+# ---------------------------------------------------------------------------
+# The 20 bricks are graded by watching the system, and what a rater sees depends on the
+# state the system is in while it is watched: a dog that is tired, hungry, sick, sedated or
+# stressed; a person in pain or sleep deprivation; an AI mid-update, on a degraded host or
+# under a different prompt. An alert, rested system can perform above its usual self. 3.5
+# stores one brick vector and never records that state, whether it was the usual one, or
+# any grading of the same system in another state.
+# Checked Dec 17 2026 (pif35.py, species-table rows with only the bricks changed; a degraded
+# state is every brick lower by d, clipped at 0):
+#   * d = 0.15: v3_ex2_taxed_protects PATIENT 50.34% -> COIN 33.13%.
+#   * d = 0.2: v21_embodied_stakes PATIENT 58.5% -> COIN 34.42%, v14_brain_damaged_human
+#     PATIENT 48.86% -> COIN 27.14%, v14_single_bee COIN 16.79% -> EMPTY 5.24%.
+#   * d = 0.25: v14_queen_bee and s30_positive_sacrifice COIN -> EMPTY; d = 0.3: grok_baby PATIENT -> COIN.
+#   * Crucible only: the same band moves (the band is decided by C_adj).
+#   * Alert state, Crucible 0.1 higher: v14_amazon_forest EMPTY 5.11% -> COIN 6.63%.
+#   * Band holds but percentage moves: grok_dog at d = 0.1 stays PATIENT, 39.81% -> 30.04%.
+# Optional row key "grading_state": "unstated" or
+#   {"state": text            (the state the reported bricks were graded in),
+#    "usual": bool            (optional: that was the system's usual state),
+#    "other_states": {name: [20 bricks], ...}  (optional: the same system graded in other states)}
+#   usual is false                                                     -> BRICK_STATE_NOT_USUAL
+#   any other state's grading scored on its own bricks lands elsewhere -> BRICK_STATE_BAND_SENSITIVE
+#   "unstated", or usual/unstated with no other states                  -> note only.
+# Flag only: the row is scored on its own bricks as given. No species-table row has the key.
+GRADING_STATE_KEYS = ("state", "usual", "other_states")
+
+
+def _check_grading_bricks(name, bricks):
+    if not isinstance(bricks, (list, tuple)) or len(bricks) != 20:
+        raise ValueError(f"grading_state other_states {name!r} must be 20 bricks (v2.0 order), got {bricks!r}")
+    out = []
+    for i, b in enumerate(bricks, 1):
+        if isinstance(b, bool) or not isinstance(b, (int, float)) or not math.isfinite(float(b)):
+            raise ValueError(f"grading_state other_states {name!r} brick {i} must be a finite number, got {b!r}")
+        if not 0.0 <= float(b) <= 1.0:
+            raise ValueError(f"grading_state other_states {name!r} brick {i} must be in 0..1, got {b}")
+        out.append(float(b))
+    return out
+
+
+def _check_grading_state(gs):
+    """Validate a grading_state value; return None for "unstated", else (state, usual|None, {name: bricks})."""
+    if gs == "unstated":
+        return None
+    if not isinstance(gs, dict) or "state" not in gs or not set(gs) <= set(GRADING_STATE_KEYS):
+        raise ValueError("grading_state must be \"unstated\" or {'state': text, 'usual': bool (optional), "
+                         f"'other_states': {{name: [20 bricks]}} (optional)}}, got {gs!r}")
+    st = gs["state"]
+    if not isinstance(st, str) or not st.strip():
+        raise ValueError(f"grading_state state must be non-empty text, got {st!r}")
+    usual = gs.get("usual")
+    if usual is not None and not isinstance(usual, bool):
+        raise ValueError(f"grading_state usual must be true or false, got {usual!r}")
+    others = gs.get("other_states", {})
+    if not isinstance(others, dict):
+        raise ValueError(f"grading_state other_states must be a {{name: [20 bricks]}} mapping, got {others!r}")
+    out = {}
+    for name, b in others.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"grading_state other_states names must be non-empty text, got {name!r}")
+        out[name] = _check_grading_bricks(name, b)
+    return st, usual, out
+
+
+def check_grading_state(gs, result, other_results=None) -> Tuple[List[str], List[str]]:
+    """P71: return (flags, notes) on the state the system was in when its bricks were graded.
+
+    `other_results` maps each other state name to the row scored on that state's bricks."""
+    if gs is None:
+        return [], []
+    c = _check_grading_state(gs)
+    if c is None:
+        return [], ["3.6 P71: the state the system was in when its bricks were graded is unstated; "
+                    "a tired, hungry, stressed or mid-update system can be graded lower than its usual self."]
+    st, usual, others = c
+    flags: List[str] = []
+    if usual is False:
+        flags.append("BRICK_STATE_NOT_USUAL")
+    usual_txt = {True: "its usual state", False: "not its usual state", None: "usual or not unstated"}[usual]
+    if not others:
+        notes = [f"3.6 P71: bricks graded with the system {st} ({usual_txt}); no grading in another state recorded."]
+        return flags, notes
+    if other_results is None or set(other_results) != set(others):
+        raise ValueError("check_grading_state needs one scored result per other state")
+    per = "; ".join(f"{n}: {res.band} {res.pct_35}%" for n, res in other_results.items())
+    notes = [f"3.6 P71: bricks graded with the system {st} ({usual_txt}): {result.band} {result.pct_35}%. "
+             f"Other states: {per}."]
+    other = sorted({res.band for res in other_results.values() if res.band != result.band})
+    if other:
+        flags.append("BRICK_STATE_BAND_SENSITIVE")
+        notes.append(f"3.6 P71: graded in another state the band would be {' / '.join(other)}, not {result.band}.")
+    return flags, notes
+
 # ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
@@ -3259,7 +3355,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
     residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68),
-    cost_trials (P69), residue_measure (P70). P50 reads the existing
+    cost_trials (P69), residue_measure (P70), grading_state (P71). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -3530,6 +3626,16 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(mflags)
     r.flags.extend(mflags)
     r.notes.extend(mnotes)
+    gst = row.get("grading_state")
+    gs_res = None
+    if gst is not None:
+        gc = _check_grading_state(gst)
+        if gc is not None and gc[2]:
+            gs_res = {n: score(**dict(kw, bricks=b, bricks_rater_b=None)) for n, b in gc[2].items()}
+    gflags, gnotes = check_grading_state(gst, r, gs_res)
+    r.flags_36.extend(gflags)
+    r.flags.extend(gflags)
+    r.notes.extend(gnotes)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None
