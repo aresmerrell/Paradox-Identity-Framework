@@ -1052,6 +1052,122 @@ class TestP71GradingState(unittest.TestCase):
             self.assertFalse(any("3.6 P71" in n for n in r.notes), row["id"])
 
 
+class TestP72ResidueBaseline(unittest.TestCase):
+    """P72: residue readings are measured from a baseline level that 3.5 never records (flag only)."""
+
+    SET = {"RESIDUE_BASELINE_SHIFTED", "RESIDUE_BASELINE_BAND_SENSITIVE"}
+
+    @staticmethod
+    def _shift(row, b):
+        return [[u, round(min(1.0, max(0.0, y + b)), 4)] for u, y in row["residue_series"]]
+
+    def test_stable_35_baseline_moves_band(self):
+        def moved(b):
+            out = {}
+            for row in _rows():
+                if not row.get("residue_series"):
+                    continue
+                before = pif35.score_row(row)
+                after = pif35.score_row(dict(row, residue_series=self._shift(row, b)))
+                if after.band != before.band:
+                    out[row["id"]] = (before.band, after.band)
+            return out
+        # baseline too low: readings sit above "back to normal"
+        self.assertEqual(moved(0.15), {"grok_octopus": ("COIN", "PATIENT")})
+        self.assertEqual(moved(0.4), {"readme_overheating_grok": ("COIN", "PATIENT"),
+                                      "git_v2_overheating_grok_vector": ("COIN", "PATIENT"),
+                                      "v14_whole_hive": ("COIN", "PATIENT"),
+                                      "grok_octopus": ("COIN", "PATIENT")})
+        # baseline too high: readings drop (clipped at 0)
+        self.assertEqual(moved(-0.02), {"grok_dog": ("PATIENT", "COIN")})
+        self.assertEqual(moved(-0.1), {"grok_baby": ("PATIENT", "COIN"),
+                                       "grok_dog": ("PATIENT", "COIN"),
+                                       "grok_dog_postloss": ("PATIENT", "COIN")})
+        m = moved(-0.2)
+        self.assertEqual(len(m), 11)
+        self.assertEqual(m["v21_interrupt_messy_no_body"], ("COIN", "EMPTY"))
+        self.assertEqual(sum(1 for v in m.values() if v == ("PATIENT", "COIN")), 10)
+        octo = _by_id("grok_octopus")
+        self.assertEqual(pif35.score_row(dict(octo, residue_series=self._shift(octo, 0.15))).residue["delta_0"], 0.6598)
+        baby = _by_id("grok_baby")
+        self.assertEqual(pif35.score_row(dict(baby, residue_series=self._shift(baby, -0.1))).residue["delta_0"], 0.6071)
+        # percentages never move: residue only gates the band
+        for row in _rows():
+            if row.get("residue_series"):
+                self.assertEqual(pif35.score_row(dict(row, residue_series=self._shift(row, 0.15))).pct_35,
+                                 pif35.score_row(row).pct_35, row["id"])
+        reset = _by_id("v3_ex1_fluent_free")
+        self.assertEqual(pif35.score_row(reset).residue["status"], "INSTANT")
+        self.assertEqual(pif35.score_row(dict(reset, residue_series=self._shift(reset, 0.005))).residue["status"], "VALID")
+
+    def test_shifted_and_band_sensitive(self):
+        octo = _by_id("grok_octopus")
+        r = pif36.score_row(dict(octo, residue_baseline={"source": "pre_interrupt",
+                                                         "other_baselines": {"baseline 0.15 lower": self._shift(octo, 0.15)}}))
+        self.assertEqual((r.band, r.pct_35), ("COIN", 40.17))  # flag only
+        self.assertEqual([f for f in r.flags_36 if f in self.SET], ["RESIDUE_BASELINE_BAND_SENSITIVE"])
+        self.assertTrue(any("baseline 0.15 lower: Delta_0 0.6598 (VALID) PATIENT" in n for n in r.notes))
+        self.assertTrue(any("would be PATIENT, not COIN" in n for n in r.notes))
+        baby = _by_id("grok_baby")
+        r = pif36.score_row(dict(baby, residue_baseline={"source": "control_run", "offset": 0.1}))
+        self.assertEqual((r.band, r.pct_35), ("PATIENT", 30.46))
+        self.assertEqual([f for f in r.flags_36 if f in self.SET],
+                         ["RESIDUE_BASELINE_SHIFTED", "RESIDUE_BASELINE_BAND_SENSITIVE"])
+        self.assertTrue(any("offset-corrected: Delta_0 0.6071 (VALID) COIN" in n for n in r.notes))
+
+    def test_shifted_band_holds(self):
+        dog = _by_id("grok_dog")
+        r = pif36.score_row(dict(dog, residue_baseline={"offset": -0.05}))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertEqual([f for f in r.flags_36 if f in self.SET], ["RESIDUE_BASELINE_SHIFTED"])
+        r = pif36.score_row(dict(dog, residue_baseline={"offset": 0.0}))
+        self.assertFalse(self.SET & set(r.flags_36))
+
+    def test_notes_only(self):
+        dog = _by_id("grok_dog")
+        for rb, text in (("unstated", "unstated"), ({"source": "control_run"}, "no offset or other baseline")):
+            r = pif36.score_row(dict(dog, residue_baseline=rb))
+            self.assertFalse(self.SET & set(r.flags_36), rb)
+            self.assertTrue(any("3.6 P72" in n and text in n for n in r.notes), rb)
+        self.assertFalse(any("3.6 P72" in n for n in pif36.score_row(dog).notes))
+
+    def test_bad_values_rejected(self):
+        dog = _by_id("grok_dog")
+        ser = dog["residue_series"]
+        bad = ("pre_interrupt", ["x"], {}, {"source": "moon"}, {"offset": True}, {"offset": 1.5},
+               {"offset": -1.5}, {"offset": "0.1"}, {"offset": float("nan")},
+               {"other_baselines": []}, {"other_baselines": {"a": []}},
+               {"other_baselines": {"a": [[0, 1.5]]}}, {"other_baselines": {"a": [[-1, 0.5]]}},
+               {"other_baselines": {"a": [[0, True]]}}, {"other_baselines": {"a": [[0, float("inf")]]}},
+               {"other_baselines": {"a": [[0, 0.5, 1]]}}, {"other_baselines": {"": ser}},
+               {"other_baselines": {"offset-corrected": ser}}, {"when": "today"})
+        for rb in bad:
+            with self.assertRaises(ValueError, msg=repr(rb)):
+                pif36.score_row(dict(dog, residue_baseline=rb))
+        with self.assertRaises(ValueError):
+            pif36.score_row(dict(_by_id("readme_psychopath"), residue_baseline={"offset": 0.1}))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            if not row.get("residue_series"):
+                continue
+            r35 = pif35.score_row(row)
+            for rb in ("unstated", {"source": "species_norm"}, {"offset": 0.2}, {"offset": -0.2},
+                       {"source": "control_run", "offset": -0.1,
+                        "other_baselines": {"low": self._shift(row, 0.3)}}):
+                r = pif36.score_row(dict(row, residue_baseline=rb))
+                self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), (row["id"], rb))
+
+    def test_table_rows_unflagged(self):
+        for row in _rows():
+            self.assertNotIn("residue_baseline", row)
+            r35 = pif35.score_row(row)
+            r = pif36.score_row(row)
+            self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P72" in n for n in r.notes), row["id"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

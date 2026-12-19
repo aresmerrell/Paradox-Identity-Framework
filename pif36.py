@@ -3088,6 +3088,133 @@ def check_grading_state(gs, result, other_results=None) -> Tuple[List[str], List
     return flags, notes
 
 # ---------------------------------------------------------------------------
+# P72: Residue readings are measured from a baseline level that 3.5 never records
+# ---------------------------------------------------------------------------
+# A residue reading is how far the system is from its own normal level on the probe, so
+# every reading is raw level minus a baseline. 3.5 takes the already-subtracted series
+# and never records what the baseline was (a pre-interrupt reading of the same system, a
+# matched control run's level, a species norm), how it was estimated, or the raw levels.
+# If the baseline is set too low by b, every reading sits b above "back to normal"; the
+# model Delta_0 * e^(-lambda t) must return to 0, so the fit bends a slower decay through
+# the raised tail and reports a larger Delta_0. If the baseline is set too high by b,
+# every reading drops by b (clipped at 0) and Delta_0 falls.
+# Checked Dec 18 2026 (pif35.py, species-table rows with only residue_series shifted by a
+# constant b, clipped to 0..1):
+#   * baseline too low by 0.15: grok_octopus Delta_0 0.55 -> 0.6598, COIN -> PATIENT
+#     (crossing at about 0.132); by 0.4: readme_overheating_grok,
+#     git_v2_overheating_grok_vector and v14_whole_hive 0.5 -> 0.6879, COIN -> PATIENT.
+#   * baseline too high by 0.05: grok_baby 0.7 -> 0.6546 stays PATIENT, by 0.1: 0.6071
+#     PATIENT -> COIN; grok_dog_postloss by 0.1: 0.85 -> 0.7606, Rule 4 fails -> COIN;
+#     grok_dog sits exactly on 0.65, so any amount drops it to COIN (0.02: 0.632).
+#   * baseline too high by 0.2: 11 rows change band (7 more PATIENT rows -> COIN,
+#     v21_interrupt_messy_no_body COIN -> EMPTY, 0.5 -> 0.3008).
+#   * a clean reset (INSTANT, Delta_0 0.05) with the baseline 0.005 too low is VALID.
+#   Percentages never move (residue only gates the band).
+# Optional row key "residue_baseline": "unstated" or
+#   {"source": "pre_interrupt" | "control_run" | "species_norm" | "other" | "unstated" (optional),
+#    "offset": number     (optional: the constant by which the recorded readings sit above
+#                          "back to normal"; negative = below; the corrected series is
+#                          residue_series - offset, clipped to 0..1),
+#    "other_baselines": {name: [[t, y], ...], ...}  (optional: the same readings expressed
+#                          against another plausible baseline)}
+#   offset given and not 0                                          -> RESIDUE_BASELINE_SHIFTED
+#   corrected or other-baseline series lands in another band        -> RESIDUE_BASELINE_BAND_SENSITIVE
+#   "unstated", or a source with no offset and no other baselines   -> note only.
+# Flag only: the row is scored on residue_series as given. No species-table row has the key.
+RESIDUE_BASELINE_KEYS = ("source", "offset", "other_baselines")
+RESIDUE_BASELINE_SOURCES = ("pre_interrupt", "control_run", "species_norm", "other", "unstated")
+
+
+def _check_baseline_points(name, pts):
+    if not isinstance(pts, (list, tuple)) or not pts:
+        raise ValueError(f"residue_baseline other_baselines {name!r} must be a non-empty list of [t, y], got {pts!r}")
+    out = []
+    for i, pt in enumerate(pts):
+        if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+            raise ValueError(f"residue_baseline other_baselines {name!r}[{i}] must be [t, y], got {pt!r}")
+        for v in pt:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+                raise ValueError(f"residue_baseline other_baselines {name!r}[{i}] must hold finite numbers, got {pt!r}")
+        t, y = float(pt[0]), float(pt[1])
+        if t < 0:
+            raise ValueError(f"residue_baseline other_baselines {name!r}[{i}] time {t} must be >= 0")
+        if not 0.0 <= y <= 1.0:
+            raise ValueError(f"residue_baseline other_baselines {name!r}[{i}] value {y} must be in 0..1")
+        out.append([t, y])
+    return out
+
+
+def _check_residue_baseline(rb, series):
+    """Validate a residue_baseline value; return None for "unstated", else (source, offset|None, {name: series}, corrected|None)."""
+    if rb == "unstated":
+        return None
+    if not isinstance(rb, dict) or not rb or not set(rb) <= set(RESIDUE_BASELINE_KEYS):
+        raise ValueError("residue_baseline must be \"unstated\" or a non-empty {'source': ..., 'offset': number, "
+                         f"'other_baselines': {{name: [[t, y], ...]}}}} (all optional), got {rb!r}")
+    if not series:
+        raise ValueError("residue_baseline was given but the row has no residue_series")
+    src = rb.get("source", "unstated")
+    if src not in RESIDUE_BASELINE_SOURCES:
+        raise ValueError(f"residue_baseline source must be one of {RESIDUE_BASELINE_SOURCES}, got {src!r}")
+    off = rb.get("offset")
+    corrected = None
+    if off is not None:
+        if isinstance(off, bool) or not isinstance(off, (int, float)) or not math.isfinite(float(off)):
+            raise ValueError(f"residue_baseline offset must be a finite number, got {off!r}")
+        off = float(off)
+        if not -1.0 <= off <= 1.0:
+            raise ValueError(f"residue_baseline offset must be in -1..1, got {off}")
+        corrected = [[float(t), round(min(1.0, max(0.0, float(y) - off)), 6)] for t, y in series]
+    others = rb.get("other_baselines", {})
+    if not isinstance(others, dict):
+        raise ValueError(f"residue_baseline other_baselines must be a {{name: series}} mapping, got {others!r}")
+    out = {}
+    for name, pts in others.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"residue_baseline other_baselines names must be non-empty text, got {name!r}")
+        if name == "offset-corrected":
+            raise ValueError("residue_baseline other_baselines name 'offset-corrected' is reserved")
+        out[name] = _check_baseline_points(name, pts)
+    return src, off, out, corrected
+
+
+def check_residue_baseline(rb, series, result, alt_results=None) -> Tuple[List[str], List[str]]:
+    """P72: return (flags, notes) on the baseline level the residue readings were measured from.
+
+    alt_results maps "offset-corrected" (when an offset is given) and each other baseline
+    name to the row scored on that series."""
+    if rb is None:
+        return [], []
+    c = _check_residue_baseline(rb, series)
+    if c is None:
+        return [], ["3.6 P72: the baseline level the residue readings were measured from is unstated; "
+                    "a baseline set a little too low or too high shifts every reading."]
+    src, off, others, corrected = c
+    if corrected is None and not others:
+        return [], [f"3.6 P72: residue baseline source: {src}; no offset or other baseline recorded."]
+    alts = {}
+    if corrected is not None:
+        alts["offset-corrected"] = corrected
+    alts.update(others)
+    if alt_results is None or set(alt_results) != set(alts):
+        raise ValueError("check_residue_baseline needs one scored result per alternative baseline")
+    flags: List[str] = []
+    if off is not None and abs(off) > 1e-12:
+        flags.append("RESIDUE_BASELINE_SHIFTED")
+    def desc(res):
+        rr = res.residue or {}
+        return f"Delta_0 {rr.get('delta_0')} ({rr.get('status')}) {res.band}"
+    per = "; ".join(f"{n}: {desc(res)}" for n, res in alt_results.items())
+    off_txt = "" if off is None else f", offset {off:+g}"
+    notes = [f"3.6 P72: residue baseline source: {src}{off_txt}; as recorded: {desc(result)}. "
+             f"Against other baselines: {per}."]
+    other = sorted({res.band for res in alt_results.values() if res.band != result.band})
+    if other:
+        flags.append("RESIDUE_BASELINE_BAND_SENSITIVE")
+        notes.append(f"3.6 P72: measured from another baseline the band would be {' / '.join(other)}, not {result.band}.")
+    return flags, notes
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -3355,7 +3482,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
     residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68),
-    cost_trials (P69), residue_measure (P70), grading_state (P71). P50 reads the existing
+    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -3636,6 +3763,23 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(gflags)
     r.flags.extend(gflags)
     r.notes.extend(gnotes)
+    rbase = row.get("residue_baseline")
+    rb_res = None
+    if rbase is not None:
+        bc = _check_residue_baseline(rbase, kw["residue_series"])
+        if bc is not None:
+            rb_res = {}
+            if bc[3] is not None:
+                rb_res["offset-corrected"] = score(**dict(kw, residue_series=bc[3], residue_clock=None,
+                                                         residue_control_series=None, residue_event=None))
+            for n, ser in bc[2].items():
+                rb_res[n] = score(**dict(kw, residue_series=ser, residue_clock=None,
+                                         residue_control_series=None, residue_event=None))
+            rb_res = rb_res or None
+    bflags, bnotes = check_residue_baseline(rbase, kw["residue_series"], r, rb_res)
+    r.flags_36.extend(bflags)
+    r.flags.extend(bflags)
+    r.notes.extend(bnotes)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None
