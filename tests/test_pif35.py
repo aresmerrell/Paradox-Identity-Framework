@@ -772,5 +772,54 @@ class TestGradingStatePinned(unittest.TestCase):
             self.assertNotIn("grading_state", row)  # no row records the state it was graded in
 
 
+class TestResidueBaselinePinned(unittest.TestCase):
+    """3.5 behaviour pinned (P72): the residue series is taken already subtracted, and the baseline
+    level it was measured from is not recorded; a baseline off by a constant shifts every reading
+    and can decide the band."""
+
+    @staticmethod
+    def shifted(row, b):
+        return pif35.score_row(dict(row, residue_series=[[t, round(min(1.0, max(0.0, y + b)), 4)]
+                                                        for t, y in row["residue_series"]]))
+
+    def test_baseline_decides_band(self):
+        rows = {r["id"]: r for r in TABLE["rows"]}
+
+        def moved(b):
+            out = {}
+            for rid, row in rows.items():
+                if not row.get("residue_series"):
+                    continue
+                before, after = pif35.score_row(row), self.shifted(row, b)
+                if after.band != before.band:
+                    out[rid] = (before.band, after.band)
+            return out
+
+        self.assertEqual(moved(0.15), {"grok_octopus": ("COIN", "PATIENT")})
+        o = self.shifted(rows["grok_octopus"], 0.15)
+        self.assertEqual((o.residue["delta_0"], o.band, o.pct_35), (0.6598, "PATIENT", 40.17))
+        self.assertEqual(moved(0.4), {"readme_overheating_grok": ("COIN", "PATIENT"),
+                                      "git_v2_overheating_grok_vector": ("COIN", "PATIENT"),
+                                      "v14_whole_hive": ("COIN", "PATIENT"),
+                                      "grok_octopus": ("COIN", "PATIENT")})
+        self.assertEqual(moved(-0.02), {"grok_dog": ("PATIENT", "COIN")})
+        self.assertEqual(self.shifted(rows["grok_dog"], -0.02).residue["delta_0"], 0.632)
+        self.assertEqual(moved(-0.1), {"grok_baby": ("PATIENT", "COIN"),
+                                       "grok_dog": ("PATIENT", "COIN"),
+                                       "grok_dog_postloss": ("PATIENT", "COIN")})
+        self.assertEqual(self.shifted(rows["grok_baby"], -0.1).residue["delta_0"], 0.6071)
+        self.assertIs(self.shifted(rows["grok_dog_postloss"], -0.1).residue["rule4_pass"], False)
+        m = moved(-0.2)
+        self.assertEqual(len(m), 11)
+        self.assertEqual(m["v21_interrupt_messy_no_body"], ("COIN", "EMPTY"))
+        self.assertEqual(self.shifted(rows["v21_interrupt_messy_no_body"], -0.2).residue["delta_0"], 0.3008)
+        # percentages never move: residue only gates the band
+        for rid, row in rows.items():
+            if row.get("residue_series"):
+                self.assertEqual(self.shifted(row, 0.15).pct_35, pif35.score_row(row).pct_35, rid)
+        self.assertEqual(pif35.score_row(rows["v3_ex1_fluent_free"]).residue["status"], "INSTANT")
+        self.assertEqual(self.shifted(rows["v3_ex1_fluent_free"], 0.005).residue["status"], "VALID")
+
+
 if __name__ == "__main__":
     unittest.main()
