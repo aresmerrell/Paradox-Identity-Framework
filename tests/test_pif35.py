@@ -821,5 +821,56 @@ class TestResidueBaselinePinned(unittest.TestCase):
         self.assertEqual(self.shifted(rows["v3_ex1_fluent_free"], 0.005).residue["status"], "VALID")
 
 
+class TestResidueTimeOriginPinned(unittest.TestCase):
+    """3.5 behaviour pinned (P73): residue time t = 0 is assumed to be the event, and nothing records
+    where the clock was started; a clock started at the first reading understates Delta_0 and can
+    decide the band."""
+
+    @staticmethod
+    def late(row, d):
+        f = pif35.fit_residue(row["residue_series"], row.get("residue_context", "interrupt"))
+        return [[u, round(f.delta_0 * math.exp(-f.lambda_per_hour * (u + d)), 4)]
+                for u, _ in row["residue_series"]]
+
+    def test_clock_start_decides_band(self):
+        rows = {r["id"]: r for r in TABLE["rows"]}
+
+        def moved(d):
+            out = {}
+            for rid, row in rows.items():
+                if not row.get("residue_series"):
+                    continue
+                before = pif35.score_row(row)
+                after = pif35.score_row(dict(row, residue_series=self.late(row, d)))
+                if after.band != before.band:
+                    out[rid] = (before.band, after.band)
+            return out
+
+        self.assertEqual(moved(0.1), {"grok_dog": ("PATIENT", "COIN")})
+        self.assertEqual(pif35.score_row(dict(rows["grok_dog"], residue_series=self.late(rows["grok_dog"], 0.1))).residue["delta_0"], 0.6121)
+        self.assertEqual(moved(0.25), {"grok_baby": ("PATIENT", "COIN"), "grok_dog": ("PATIENT", "COIN")})
+        b = pif35.score_row(dict(rows["grok_baby"], residue_series=self.late(rows["grok_baby"], 0.25)))
+        self.assertEqual((b.residue["delta_0"], b.band, b.pct_35), (0.6177, "COIN", 30.46))
+        m = moved(0.5)
+        self.assertEqual(len(m), 9)
+        m = moved(1.0)
+        self.assertEqual(len(m), 11)
+        self.assertEqual(m["v21_interrupt_messy_no_body"], ("COIN", "EMPTY"))
+        self.assertEqual(pif35.score_row(dict(rows["v21_interrupt_messy_no_body"], residue_series=self.late(rows["v21_interrupt_messy_no_body"], 1.0))).residue["delta_0"], 0.2744)
+        self.assertEqual(m["v3_ex2_taxed_protects"], ("PATIENT", "COIN"))
+        post = rows["grok_dog_postloss"]
+        self.assertEqual(pif35.score_row(dict(post, residue_series=self.late(post, 4.0))).band, "PATIENT")
+        self.assertEqual(pif35.score_row(dict(post, residue_series=self.late(post, 6.0))).band, "COIN")
+        # the same late readings with their true times are projected back to the original Delta_0
+        late = self.late(rows["grok_baby"], 0.25)
+        kept = pif35.score_row(dict(rows["grok_baby"], residue_series=[[u + 0.25, y] for u, y in late]))
+        self.assertEqual((kept.residue["delta_0"], kept.band), (0.6999, "PATIENT"))
+        # percentages never move: residue only gates the band
+        for rid, row in rows.items():
+            if row.get("residue_series"):
+                self.assertEqual(pif35.score_row(dict(row, residue_series=self.late(row, 0.5))).pct_35,
+                                 pif35.score_row(row).pct_35, rid)
+
+
 if __name__ == "__main__":
     unittest.main()
