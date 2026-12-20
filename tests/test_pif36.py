@@ -1168,6 +1168,129 @@ class TestP72ResidueBaseline(unittest.TestCase):
             self.assertFalse(any("3.6 P72" in n for n in r.notes), row["id"])
 
 
+class TestP73ResidueTimeOrigin(unittest.TestCase):
+    """P73: residue times are counted from a zero that 3.5 assumes is the event (flag only)."""
+
+    SET = {"RESIDUE_TIME_ORIGIN_SHIFTED", "RESIDUE_TIME_ORIGIN_BAND_SENSITIVE"}
+
+    @staticmethod
+    def _late(row, d):
+        """The row's own curve read d hours later, with the clock restarted at the first reading."""
+        f = pif35.fit_residue(row["residue_series"], row.get("residue_context", "interrupt"))
+        return [[u, round(f.delta_0 * math.exp(-f.lambda_per_hour * (u + d)), 4)]
+                for u, _ in row["residue_series"]]
+
+    def test_stable_35_clock_start_moves_band(self):
+        def moved(d):
+            out = {}
+            for row in _rows():
+                if not row.get("residue_series"):
+                    continue
+                before = pif35.score_row(row)
+                after = pif35.score_row(dict(row, residue_series=self._late(row, d)))
+                if after.band != before.band:
+                    out[row["id"]] = (before.band, after.band)
+            return out
+        self.assertEqual(moved(0.1), {"grok_dog": ("PATIENT", "COIN")})
+        dog = _by_id("grok_dog")
+        self.assertEqual(pif35.score_row(dict(dog, residue_series=self._late(dog, 0.1))).residue["delta_0"], 0.6121)
+        self.assertEqual(pif35.score_row(dict(dog, residue_series=self._late(dog, 0.001))).band, "COIN")
+        self.assertEqual(moved(0.25), {"grok_baby": ("PATIENT", "COIN"), "grok_dog": ("PATIENT", "COIN")})
+        baby = _by_id("grok_baby")
+        self.assertEqual(pif35.score_row(dict(baby, residue_series=self._late(baby, 0.25))).residue["delta_0"], 0.6177)
+        m = moved(0.5)
+        self.assertEqual(len(m), 9)
+        self.assertTrue(all(v == ("PATIENT", "COIN") for v in m.values()))
+        m = moved(1.0)
+        self.assertEqual(len(m), 11)
+        self.assertEqual(m["v21_interrupt_messy_no_body"], ("COIN", "EMPTY"))
+        taxed = _by_id("v3_ex2_taxed_protects")
+        self.assertEqual(pif35.score_row(dict(taxed, residue_series=self._late(taxed, 1.0))).residue["delta_0"], 0.5698)
+        post = _by_id("grok_dog_postloss")
+        self.assertEqual(pif35.score_row(dict(post, residue_series=self._late(post, 4.0))).band, "PATIENT")
+        self.assertEqual(pif35.score_row(dict(post, residue_series=self._late(post, 6.0))).band, "COIN")
+        # keeping the true times projects the same late readings back to the original Delta_0
+        late = self._late(baby, 0.25)
+        kept = pif35.score_row(dict(baby, residue_series=[[u + 0.25, y] for u, y in late]))
+        self.assertEqual((kept.residue["delta_0"], kept.band), (0.6999, "PATIENT"))
+        # percentages never move: residue only gates the band
+        for row in _rows():
+            if row.get("residue_series"):
+                self.assertEqual(pif35.score_row(dict(row, residue_series=self._late(row, 0.5))).pct_35,
+                                 pif35.score_row(row).pct_35, row["id"])
+
+    def test_shifted_and_band_sensitive(self):
+        dog = _by_id("grok_dog")
+        r = pif36.score_row(dict(dog, residue_series=self._late(dog, 0.25),
+                                 residue_time_origin={"origin": "first_reading", "delay_hours": 0.25}))
+        self.assertEqual((r.band, r.pct_35), ("COIN", 39.81))  # flag only
+        self.assertEqual([f for f in r.flags_36 if f in self.SET],
+                         ["RESIDUE_TIME_ORIGIN_SHIFTED", "RESIDUE_TIME_ORIGIN_BAND_SENSITIVE"])
+        self.assertTrue(any("delay-corrected: Delta_0 0.65 (VALID) PATIENT" in n for n in r.notes))
+        self.assertTrue(any("would be PATIENT, not COIN" in n for n in r.notes))
+        baby = _by_id("grok_baby")
+        timed = [[u + 0.5, y] for u, y in self._late(baby, 0.5)]
+        r = pif36.score_row(dict(baby, residue_series=self._late(baby, 0.5),
+                                 residue_time_origin={"event_timed_series": timed}))
+        self.assertEqual(r.band, "COIN")
+        self.assertEqual([f for f in r.flags_36 if f in self.SET], ["RESIDUE_TIME_ORIGIN_BAND_SENSITIVE"])
+
+    def test_shifted_band_holds(self):
+        stakes = _by_id("v21_embodied_stakes")
+        r = pif36.score_row(dict(stakes, residue_series=self._late(stakes, 0.1),
+                                 residue_time_origin={"origin": "first_reading", "delay_hours": 0.1}))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertEqual([f for f in r.flags_36 if f in self.SET], ["RESIDUE_TIME_ORIGIN_SHIFTED"])
+        r = pif36.score_row(dict(stakes, residue_time_origin={"origin": "first_reading"}))
+        self.assertEqual([f for f in r.flags_36 if f in self.SET], ["RESIDUE_TIME_ORIGIN_SHIFTED"])
+        r = pif36.score_row(dict(stakes, residue_time_origin={"origin": "event", "delay_hours": 0}))
+        self.assertFalse(self.SET & set(r.flags_36))
+
+    def test_notes_only(self):
+        dog = _by_id("grok_dog")
+        for ro, text in (("unstated", "unstated"), ({"origin": "event"}, "no delay or event-timed series")):
+            r = pif36.score_row(dict(dog, residue_time_origin=ro))
+            self.assertFalse(self.SET & set(r.flags_36), ro)
+            self.assertTrue(any("3.6 P73" in n and text in n for n in r.notes), ro)
+        self.assertFalse(any("3.6 P73" in n for n in pif36.score_row(dog).notes))
+
+    def test_bad_values_rejected(self):
+        dog = _by_id("grok_dog")
+        ser = dog["residue_series"]
+        bad = ("first_reading", ["x"], {}, {"origin": "moon"}, {"delay_hours": True},
+               {"delay_hours": -0.1}, {"delay_hours": "1"}, {"delay_hours": float("nan")},
+               {"delay_hours": float("inf")}, {"event_timed_series": []},
+               {"event_timed_series": [[0, 1.5]]}, {"event_timed_series": [[-1, 0.5]]},
+               {"event_timed_series": [[0, True]]}, {"event_timed_series": [[0, float("inf")]]},
+               {"event_timed_series": [[0, 0.5, 1]]}, {"event_timed_series": ser[:1] + [[1]]},
+               {"when": "today"})
+        for ro in bad:
+            with self.assertRaises(ValueError, msg=repr(ro)):
+                pif36.score_row(dict(dog, residue_time_origin=ro))
+        with self.assertRaises(ValueError):
+            pif36.score_row(dict(_by_id("readme_psychopath"), residue_time_origin={"delay_hours": 0.5}))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            if not row.get("residue_series"):
+                continue
+            r35 = pif35.score_row(row)
+            for ro in ("unstated", {"origin": "event"}, {"origin": "first_reading"},
+                       {"origin": "first_reading", "delay_hours": 0.5},
+                       {"delay_hours": 1.0, "event_timed_series": row["residue_series"]}):
+                r = pif36.score_row(dict(row, residue_time_origin=ro))
+                self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), (row["id"], ro))
+
+    def test_table_rows_unflagged(self):
+        for row in _rows():
+            self.assertNotIn("residue_time_origin", row)
+            r35 = pif35.score_row(row)
+            r = pif36.score_row(row)
+            self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P73" in n for n in r.notes), row["id"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

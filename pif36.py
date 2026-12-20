@@ -3215,6 +3215,121 @@ def check_residue_baseline(rb, series, result, alt_results=None) -> Tuple[List[s
     return flags, notes
 
 # ---------------------------------------------------------------------------
+# P73: Residue times are counted from a zero that 3.5 assumes is the event
+# ---------------------------------------------------------------------------
+# Delta_0 is the fitted mark at t = 0, and 3.5 assumes t = 0 is the moment of the
+# interrupt (or the loss). Nothing records where the clock was actually started. If the
+# clock is started at the first reading instead (the first reading written as t = 0 and
+# the delay subtracted from every later time), the series still starts at t = 0 and looks
+# normal, but every reading is the mark d hours later, so Delta_0 is understated by about
+# the factor e^(-lambda d). This is the mirror image of P25 / P8, where a late first
+# reading keeps its true time and the fit projects Delta_0 up.
+# Checked Dec 19 2026 (pif35.py, species-table rows with each reading replaced by the
+# row's own curve d hours later, times unchanged):
+#   * d = 0.1 h: grok_dog Delta_0 0.65 -> 0.6121, PATIENT -> COIN (any d > 0 drops it).
+#   * d = 0.25 h: grok_baby 0.7 -> 0.6177, PATIENT -> COIN (drops at about 0.148 h).
+#   * d = 0.5 h: 9 rows change, 7 more PATIENT rows -> COIN (0.8 -> 0.5927).
+#   * d = 1 h: 11 rows change; v3_ex2_taxed_protects 0.85 -> 0.5698 PATIENT -> COIN and
+#     v21_interrupt_messy_no_body 0.5 -> 0.2744 COIN -> EMPTY.
+#   * grok_dog_postloss drops at about 5.4 h (6 h: 0.85 -> 0.6297).
+#   With the true times kept, the same late readings are projected back to the original
+#   Delta_0. Percentages never move (residue only gates the band).
+# Optional row key "residue_time_origin": "unstated" or
+#   {"origin": "event" | "first_reading" | "interrupt_start" | "other" | "unstated" (optional),
+#    "delay_hours": number  (optional: hours from the event to the clock's zero, >= 0; the
+#                           event-timed series is residue_series with delay_hours added to each t),
+#    "event_timed_series": [[t, y], ...]  (optional: the same readings timed from the event)}
+#   delay_hours > 0, or origin first_reading / interrupt_start / other   -> RESIDUE_TIME_ORIGIN_SHIFTED
+#   delay-corrected or event-timed series lands in another band          -> RESIDUE_TIME_ORIGIN_BAND_SENSITIVE
+#   "unstated", or origin event / unstated with no delay and no series   -> note only.
+# Flag only: the row is scored on residue_series as given. No species-table row has the key.
+RESIDUE_TIME_ORIGIN_KEYS = ("origin", "delay_hours", "event_timed_series")
+RESIDUE_TIME_ORIGINS = ("event", "first_reading", "interrupt_start", "other", "unstated")
+
+
+def _check_origin_points(pts):
+    if not isinstance(pts, (list, tuple)) or not pts:
+        raise ValueError(f"residue_time_origin event_timed_series must be a non-empty list of [t, y], got {pts!r}")
+    out = []
+    for i, pt in enumerate(pts):
+        if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+            raise ValueError(f"residue_time_origin event_timed_series[{i}] must be [t, y], got {pt!r}")
+        for v in pt:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+                raise ValueError(f"residue_time_origin event_timed_series[{i}] must hold finite numbers, got {pt!r}")
+        t, y = float(pt[0]), float(pt[1])
+        if t < 0:
+            raise ValueError(f"residue_time_origin event_timed_series[{i}] time {t} must be >= 0")
+        if not 0.0 <= y <= 1.0:
+            raise ValueError(f"residue_time_origin event_timed_series[{i}] value {y} must be in 0..1")
+        out.append([t, y])
+    return out
+
+
+def _check_residue_time_origin(ro, series):
+    """Validate a residue_time_origin value; return None for "unstated",
+    else (origin, delay|None, {name: series})."""
+    if ro == "unstated":
+        return None
+    if not isinstance(ro, dict) or not ro or not set(ro) <= set(RESIDUE_TIME_ORIGIN_KEYS):
+        raise ValueError("residue_time_origin must be \"unstated\" or a non-empty {'origin': ..., 'delay_hours': number, "
+                         f"'event_timed_series': [[t, y], ...]}} (all optional), got {ro!r}")
+    if not series:
+        raise ValueError("residue_time_origin was given but the row has no residue_series")
+    origin = ro.get("origin", "unstated")
+    if origin not in RESIDUE_TIME_ORIGINS:
+        raise ValueError(f"residue_time_origin origin must be one of {RESIDUE_TIME_ORIGINS}, got {origin!r}")
+    delay = ro.get("delay_hours")
+    alts = {}
+    if delay is not None:
+        if isinstance(delay, bool) or not isinstance(delay, (int, float)) or not math.isfinite(float(delay)):
+            raise ValueError(f"residue_time_origin delay_hours must be a finite number, got {delay!r}")
+        delay = float(delay)
+        if delay < 0:
+            raise ValueError(f"residue_time_origin delay_hours must be >= 0, got {delay}")
+        if delay > 0:
+            alts["delay-corrected"] = [[float(t) + delay, float(y)] for t, y in series]
+    if "event_timed_series" in ro:
+        alts["event-timed"] = _check_origin_points(ro["event_timed_series"])
+    return origin, delay, alts
+
+
+def check_residue_time_origin(ro, series, result, alt_results=None) -> Tuple[List[str], List[str]]:
+    """P73: return (flags, notes) on where the residue clock's zero was placed.
+
+    alt_results maps "delay-corrected" (when delay_hours > 0) and "event-timed" (when an
+    event_timed_series is given) to the row scored on that series."""
+    if ro is None:
+        return [], []
+    c = _check_residue_time_origin(ro, series)
+    if c is None:
+        return [], ["3.6 P73: where the residue clock's zero was placed is unstated; "
+                    "a clock started at the first reading instead of the event understates Delta_0."]
+    origin, delay, alts = c
+    shifted = (delay is not None and delay > 0) or origin in ("first_reading", "interrupt_start", "other")
+    if not alts:
+        if shifted:
+            return ["RESIDUE_TIME_ORIGIN_SHIFTED"], [f"3.6 P73: residue clock zero: {origin}; the delay from the event is not recorded."]
+        return [], [f"3.6 P73: residue clock zero: {origin}; no delay or event-timed series recorded."]
+    if alt_results is None or set(alt_results) != set(alts):
+        raise ValueError("check_residue_time_origin needs one scored result per alternative timing")
+    flags: List[str] = []
+    if shifted:
+        flags.append("RESIDUE_TIME_ORIGIN_SHIFTED")
+    def desc(res):
+        rr = res.residue or {}
+        return f"Delta_0 {rr.get('delta_0')} ({rr.get('status')}) {res.band}"
+    per = "; ".join(f"{n}: {desc(res)}" for n, res in alt_results.items())
+    d_txt = "" if delay is None else f", delay {delay:g} h"
+    notes = [f"3.6 P73: residue clock zero: {origin}{d_txt}; as recorded: {desc(result)}. "
+             f"Timed from the event: {per}."]
+    other = sorted({res.band for res in alt_results.values() if res.band != result.band})
+    if other:
+        flags.append("RESIDUE_TIME_ORIGIN_BAND_SENSITIVE")
+        notes.append(f"3.6 P73: timed from the event the band would be {' / '.join(other)}, not {result.band}.")
+    return flags, notes
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -3482,7 +3597,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
     residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68),
-    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72). P50 reads the existing
+    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -3780,6 +3895,21 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(bflags)
     r.flags.extend(bflags)
     r.notes.extend(bnotes)
+    rorig = row.get("residue_time_origin")
+    ro_res = None
+    if rorig is not None:
+        oc = _check_residue_time_origin(rorig, kw["residue_series"])
+        if oc is not None and oc[2]:
+            # Score alternatives with stable 3.5: retiming puts the first reading after t = 0,
+            # which 3.6's own P25 check (RESIDUE_ABOVE_OBSERVED) would block on its own.
+            ro_res = {n: pif35.score(kw["bricks"], kw["cost_ratio"], kw["protects_continuity"],
+                                     kw["costable_self"], kw["interrupt_evidence"], ser,
+                                     kw["residue_context"])
+                      for n, ser in oc[2].items()}
+    oflags, onotes = check_residue_time_origin(rorig, kw["residue_series"], r, ro_res)
+    r.flags_36.extend(oflags)
+    r.flags.extend(oflags)
+    r.notes.extend(onotes)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None
