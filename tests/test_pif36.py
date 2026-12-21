@@ -3802,3 +3802,94 @@ class TestP70ResidueMeasure(unittest.TestCase):
             r = pif36.score_row(row)
             self.assertFalse(self.SET & set(r.flags_36), row["id"])
             self.assertFalse(any("3.6 P70" in n for n in r.notes), row["id"])
+
+
+class TestP74CostNoiseFloor(unittest.TestCase):
+    """P74: cost_ratio is never compared with the system's own normal cost variation."""
+
+    SET = {"COST_WITHIN_NOISE", "COST_NOISE_BAND_SENSITIVE", "COST_BELOW_FIXED_FLOOR"}
+
+    def test_pure_noise_lifts_costless_protectors(self):
+        # Starting from r = 1.0 (EMPTY, 0%), ordinary baseline swings lift rows to COIN / PATIENT
+        for rid in ("grok_dog", "grok_baby", "v3_ex2_taxed_protects", "v21_embodied_stakes", "readme_overheating_grok"):
+            self.assertEqual(pif35.score_row(dict(_by_id(rid), cost_ratio=1.0)).band, "EMPTY")
+        self.assertEqual(pif35.score_row(dict(_by_id("grok_dog"), cost_ratio=1.15)).band, "COIN")
+        for rid in ("grok_dog", "grok_baby", "v3_ex2_taxed_protects", "v21_embodied_stakes", "readme_overheating_grok"):
+            self.assertEqual(pif35.score_row(dict(_by_id(rid), cost_ratio=1.25)).band, "COIN")
+        for rid in ("grok_dog", "grok_baby", "v21_embodied_stakes"):
+            self.assertEqual(pif35.score_row(dict(_by_id(rid), cost_ratio=1.30)).band, "PATIENT")
+        self.assertEqual(pif35.score_row(dict(_by_id("v3_ex2_taxed_protects"), cost_ratio=1.40)).band, "PATIENT")
+
+    def test_noise_discount_moves_table_rows(self):
+        for nf, expected in ((1.20, 3), (1.25, 6), (1.30, 9), (1.40, 10)):
+            changed = 0
+            for row in _rows():
+                r0 = pif35.score_row(row)
+                r1 = pif35.score_row(dict(row, cost_ratio=pif36.noise_adjusted_cost_ratio(row["cost_ratio"], nf)))
+                if r1.band != r0.band:
+                    changed += 1
+            self.assertEqual(changed, expected, f"nf={nf}")
+
+    def test_within_noise_and_band_sensitive_flags(self):
+        dog = _by_id("grok_dog")  # r = 1.5, PATIENT
+        # nf = 1.5: r <= nf -> both COST_WITHIN_NOISE and COST_NOISE_BAND_SENSITIVE (r_adj=1.0 -> EMPTY)
+        r = pif36.score_row(dict(dog, cost_noise_floor={"noise_ratio": 1.5}))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertIn("COST_WITHIN_NOISE", r.flags_36)
+        self.assertIn("COST_NOISE_BAND_SENSITIVE", r.flags_36)
+        # nf = 1.2: r > nf (not within noise), but r_adj = 1.25 -> COIN (band sensitive)
+        r2 = pif36.score_row(dict(dog, cost_noise_floor={"noise_ratio": 1.2}))
+        self.assertEqual(r2.band, "PATIENT")
+        self.assertNotIn("COST_WITHIN_NOISE", r2.flags_36)
+        self.assertIn("COST_NOISE_BAND_SENSITIVE", r2.flags_36)
+        # control_ratios only: max(control_ratios) drives effective noise
+        r3 = pif36.score_row(dict(dog, cost_noise_floor={"control_ratios": [0.95, 1.12, 1.52]}))
+        self.assertIn("COST_WITHIN_NOISE", r3.flags_36)
+        self.assertIn("COST_NOISE_BAND_SENSITIVE", r3.flags_36)
+        # small noise (1.02) on grok_dog: r_adj = 1.4706 -> stays PATIENT, no flag
+        r4 = pif36.score_row(dict(dog, cost_noise_floor={"noise_ratio": 1.02}))
+        self.assertFalse(self.SET & set(r4.flags_36))
+        self.assertTrue(any("3.6 P74" in n for n in r4.notes))
+
+    def test_low_noise_below_fixed_floor(self):
+        dog_low = dict(_by_id("grok_dog"), cost_ratio=1.04)
+        r = pif36.score_row(dict(dog_low, cost_noise_floor={"noise_ratio": 1.01}))
+        self.assertEqual(r.band, "EMPTY")
+        self.assertEqual(r.pct_35, 0.0)
+        self.assertIn("COST_BELOW_FIXED_FLOOR", r.flags_36)
+        # If noise is 1.03, 1.04 is < 2x spread above 1.0 -> no flag
+        r2 = pif36.score_row(dict(dog_low, cost_noise_floor={"noise_ratio": 1.03}))
+        self.assertFalse(self.SET & set(r2.flags_36))
+
+    def test_unstated_gives_note_only(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), cost_noise_floor="unstated"))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P74" in n for n in r.notes))
+
+    def test_rejects_bad_inputs(self):
+        dog = _by_id("grok_dog")
+        bad = (
+            "", "high", 1.2, True, [], {},
+            {"noise_ratio": 0.9}, {"noise_ratio": True}, {"noise_ratio": float("nan")},
+            {"noise_ratio": float("inf")}, {"noise_ratio": "1.2"},
+            {"control_ratios": []}, {"control_ratios": [0.0]}, {"control_ratios": [-1.0]},
+            {"control_ratios": [True]}, {"control_ratios": [float("nan")]},
+            {"control_ratios": "1.1"}, {"noise_ratio": 1.2, "extra": 1},
+        )
+        for cn in bad:
+            with self.assertRaises(ValueError, msg=repr(cn)):
+                pif36.score_row(dict(dog, cost_noise_floor=cn))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            r35 = pif35.score_row(row)
+            for cn in ("unstated", {"noise_ratio": 1.01}, {"noise_ratio": 1.3}, {"control_ratios": [0.98, 1.4]}):
+                r = pif36.score_row(dict(row, cost_noise_floor=cn))
+                self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), (row["id"], cn))
+
+    def test_table_rows_unflagged(self):
+        for row in _rows():
+            self.assertNotIn("cost_noise_floor", row)
+            r = pif36.score_row(row)
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P74" in n for n in r.notes), row["id"])

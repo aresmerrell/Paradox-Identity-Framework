@@ -3330,6 +3330,117 @@ def check_residue_time_origin(ro, series, result, alt_results=None) -> Tuple[Lis
     return flags, notes
 
 # ---------------------------------------------------------------------------
+# P74: The cost ratio is never compared with the system's own normal cost variation
+# ---------------------------------------------------------------------------
+# pif35.py hardcodes COST_RATIO_FLAT = 1.05 ("flat (zero slope) at r = 1.05, so noise
+# around 'free' earns almost nothing"), assuming every system's baseline cost noise is
+# <= 5%. Real systems vary much more or much less: cloud LLMs routinely swing +-20-40%
+# across ordinary prompts, and biological systems swing +-15-40% in heart rate, cortisol,
+# or metabolic rate without any continuity threat; tightly regulated systems can vary by
+# <= 1%. 3.5 never records normal no-threat cost variation.
+# Checked Dec 20 2026 (pif35.py, species-table rows):
+#   * Pure baseline noise on a costless protector (r = 1.0, EMPTY 0%):
+#       - r = 1.15 lifts grok_dog EMPTY -> COIN (6.29%, TS 0.1824)
+#       - r = 1.25 lifts grok_dog, grok_baby, v3_ex2_taxed_protects, v21_embodied_stakes,
+#         readme_overheating_grok EMPTY -> COIN (TS 0.5579)
+#       - r = 1.30 lifts grok_dog (29.91%), grok_baby (22.38%), v21_embodied_stakes
+#         (39.82%) EMPTY -> PATIENT (TS 0.7376); r = 1.40 lifts v3_ex2_taxed_protects
+#         EMPTY -> PATIENT (45.81%, TS 0.9200)
+#   * Discounting cost_ratio by normal variation (r_adj = max(1.0, r / nf)):
+#       - nf = 1.20 changes 3 rows: grok_dog & grok_dog_postloss PATIENT -> COIN (21.53%),
+#         grok_psychopath COIN -> EMPTY (0.66%)
+#       - nf = 1.25 changes 6 rows (adds grok_octopus, v14_single_bee, v14_queen_bee -> EMPTY)
+#       - nf = 1.30 changes 9 rows (adds v3_ex2_taxed_protects & grok_baby PATIENT -> COIN,
+#         v14_whole_hive COIN -> EMPTY)
+#       - nf = 1.40 changes 10 rows (adds v21_embodied_stakes PATIENT -> COIN; grok_dog,
+#         grok_dog_postloss & grok_baby drop PATIENT -> EMPTY)
+#   * Low-noise system (nf = 1.01) paying r = 1.04 (4x its normal spread): still clamped
+#     to TS = 0.0000, EMPTY 0.00% by COST_RATIO_FLAT = 1.05.
+# Optional row key "cost_noise_floor": "unstated" (note only), or a non-empty mapping
+# {"noise_ratio": float >= 1.0, "control_ratios": [float > 0, ...]} (either or both).
+# Flag only: band and pct_35 do not change, and no table row carries the key.
+COST_NOISE_KEYS = ("noise_ratio", "control_ratios")
+COST_NOISE_MULTIPLE = 2.0
+
+
+def _check_cost_noise(cn):
+    """Validate a cost_noise_floor value; return None for "unstated",
+    else (effective_noise_ratio, noise_ratio|None, control_ratios|None)."""
+    if cn == "unstated":
+        return None
+    if not isinstance(cn, dict) or not cn or not set(cn) <= set(COST_NOISE_KEYS):
+        raise ValueError("cost_noise_floor must be \"unstated\" or a non-empty "
+                         f"{{'noise_ratio': number >= 1, 'control_ratios': [number > 0, ...]}} (either or both), got {cn!r}")
+    nr = cn.get("noise_ratio")
+    if nr is not None:
+        if isinstance(nr, bool) or not isinstance(nr, (int, float)) or not math.isfinite(float(nr)) or float(nr) < 1.0:
+            raise ValueError(f"cost_noise_floor noise_ratio must be a finite number >= 1.0, got {nr!r}")
+        nr = float(nr)
+    crs = cn.get("control_ratios")
+    if crs is not None:
+        if not isinstance(crs, (list, tuple)) or not crs or not all(
+            not isinstance(x, bool) and isinstance(x, (int, float)) and math.isfinite(float(x)) and float(x) > 0.0
+            for x in crs
+        ):
+            raise ValueError(f"cost_noise_floor control_ratios must be a non-empty list of finite numbers > 0, got {crs!r}")
+        crs = [float(x) for x in crs]
+    candidates = [1.0]
+    if nr is not None:
+        candidates.append(nr)
+    if crs is not None:
+        candidates.append(max(crs))
+    return max(candidates), nr, crs
+
+
+def noise_adjusted_cost_ratio(cost_ratio: float, noise_ratio: float) -> float:
+    """P74: excess cost ratio after dividing out normal baseline cost variation."""
+    r = float(cost_ratio)
+    nf = float(noise_ratio)
+    return max(1.0, r / nf) if nf > 1.0 else r
+
+
+def check_cost_noise(cn, cost_ratio, result, adj_result=None) -> Tuple[List[str], List[str]]:
+    """P74: return (flags, notes) comparing cost_ratio with normal no-threat cost variation."""
+    if cn is None:
+        return [], []
+    c = _check_cost_noise(cn)
+    r = float(cost_ratio)
+    if c is None:
+        return [], [f"3.6 P74: normal no-threat cost variation for cost_ratio {r:g} is unstated; "
+                    f"3.5 assumes baseline noise stays at or below {pif35.COST_RATIO_FLAT:g}."]
+    nf, nr, crs = c
+    src_parts = []
+    if nr is not None:
+        src_parts.append(f"noise_ratio {nr:g}")
+    if crs is not None:
+        src_parts.append(f"control_ratios max {max(crs):g} (n={len(crs)})")
+    src = ", ".join(src_parts)
+    flags: List[str] = []
+    notes: List[str] = []
+    if r > pif35.COST_RATIO_FLAT:
+        r_adj = noise_adjusted_cost_ratio(r, nf)
+        if nf > 1.0 and adj_result is None:
+            raise ValueError("check_cost_noise needs adj_result when effective noise_ratio > 1.0")
+        if r <= nf:
+            flags.append("COST_WITHIN_NOISE")
+        if adj_result is not None and adj_result.band != result.band:
+            flags.append("COST_NOISE_BAND_SENSITIVE")
+        adj_txt = (f" Noise-adjusted ratio {r_adj:.4f} scores {adj_result.band} ({adj_result.pct_35:.2f}%)."
+                   if adj_result is not None else "")
+        within_txt = " Measured cost_ratio does not exceed normal no-threat variation." if r <= nf else ""
+        notes.append(f"3.6 P74: cost_ratio {r:g} vs baseline cost noise {nf:g} ({src}); "
+                     f"as recorded: {result.band} ({result.pct_35:.2f}%).{within_txt}{adj_txt}")
+        return flags, notes
+    # r <= COST_RATIO_FLAT
+    if r > 1.0 and nf < pif35.COST_RATIO_FLAT and (r - 1.0) >= COST_NOISE_MULTIPLE * (nf - 1.0):
+        flags.append("COST_BELOW_FIXED_FLOOR")
+        notes.append(f"3.6 P74: cost_ratio {r:g} is >= {COST_NOISE_MULTIPLE:g}x the system's normal cost spread "
+                     f"({src}, noise {nf:g}), but 3.5's fixed flat floor ({pif35.COST_RATIO_FLAT:g}) clamps cost_signal to 0.")
+    else:
+        notes.append(f"3.6 P74: cost_ratio {r:g} <= fixed flat floor {pif35.COST_RATIO_FLAT:g} ({src}, noise {nf:g}).")
+    return flags, notes
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -3910,6 +4021,16 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(oflags)
     r.flags.extend(oflags)
     r.notes.extend(onotes)
+    cnoise = row.get("cost_noise_floor")
+    cn_res = None
+    if cnoise is not None:
+        nc = _check_cost_noise(cnoise)
+        if nc is not None and nc[0] > 1.0 and float(kw["cost_ratio"]) > pif35.COST_RATIO_FLAT:
+            cn_res = score(**dict(kw, cost_ratio=noise_adjusted_cost_ratio(kw["cost_ratio"], nc[0])))
+    cnflags, cnnotes = check_cost_noise(cnoise, kw["cost_ratio"], r, cn_res)
+    r.flags_36.extend(cnflags)
+    r.flags.extend(cnflags)
+    r.notes.extend(cnnotes)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None
