@@ -3441,6 +3441,142 @@ def check_cost_noise(cn, cost_ratio, result, adj_result=None) -> Tuple[List[str]
     return flags, notes
 
 # ---------------------------------------------------------------------------
+# P75: A residue reading can move the other way, and 3.5 records that as no mark
+# ---------------------------------------------------------------------------
+# A residue reading is a signed deviation from the baseline, and the system can move
+# either way. fit_residue clips every value below 0 to 0, so a shift to the other side
+# of the baseline is recorded as no mark, and probes that move opposite ways cancel
+# when averaged (the average stays inside 0..1, so P15's RESIDUE_CLAMPED never fires).
+# Checked Dec 21 2026 (pif35.py, species-table rows):
+#   * the row's curve flipped below the baseline: fit NONE, Delta_0 0; 12 rows change
+#     band, all 11 PATIENT rows -> COIN and v21_interrupt_messy_no_body COIN -> EMPTY;
+#     the size of the shift restores every row.
+#   * one probe on the curve and one moving the other way by half as much: signed
+#     average 0.25x the curve, the same 12 rows (grok_dog Delta_0 0.65 -> 0.1625);
+#     equal and opposite probes cancel to 0.
+# Optional row key "residue_direction": "unstated" (note only) or a non-empty mapping
+#   {"signed_series": [[t, y], ...],            (y in -1..1, same times as residue_series)
+#    "probe_series": {name: [[t, y], ...]}}     (signed per-probe readings, same times)
+#   any signed or probe reading < 0                              -> RESIDUE_OPPOSITE_DIRECTION
+#   two probes with opposite signs at the same time              -> RESIDUE_PROBES_CANCEL
+#   size-of-shift series (abs signed series, or mean of abs probes) in another band
+#                                                                -> RESIDUE_DIRECTION_BAND_SENSITIVE
+# Flag only: the row is scored on residue_series as given. No species-table row has the key.
+RESIDUE_DIRECTION_KEYS = ("signed_series", "probe_series")
+
+
+def _check_direction_points(pts, label, ref_times):
+    if not isinstance(pts, (list, tuple)) or not pts:
+        raise ValueError(f"residue_direction {label} must be a non-empty list of [t, y], got {pts!r}")
+    out = []
+    for i, pt in enumerate(pts):
+        if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+            raise ValueError(f"residue_direction {label}[{i}] must be [t, y], got {pt!r}")
+        for v in pt:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+                raise ValueError(f"residue_direction {label}[{i}] must hold finite numbers, got {pt!r}")
+        t, y = float(pt[0]), float(pt[1])
+        if t < 0:
+            raise ValueError(f"residue_direction {label}[{i}] time {t} must be >= 0")
+        if not -1.0 <= y <= 1.0:
+            raise ValueError(f"residue_direction {label}[{i}] value {y} must be in -1..1")
+        out.append([t, y])
+    if ref_times is not None:
+        times = sorted(p[0] for p in out)
+        if len(times) != len(ref_times) or any(abs(a - b) > 1e-9 for a, b in zip(times, ref_times)):
+            raise ValueError(f"residue_direction {label} times must match the residue_series times")
+    return out
+
+
+def _check_residue_direction(rd, series):
+    """Validate a residue_direction value; return None for "unstated",
+    else (signed_series|None, {name: series})."""
+    if rd == "unstated":
+        return None
+    if not isinstance(rd, dict) or not rd or not set(rd) <= set(RESIDUE_DIRECTION_KEYS):
+        raise ValueError("residue_direction must be \"unstated\" or a non-empty {'signed_series': [[t, y], ...], "
+                         f"'probe_series': {{name: [[t, y], ...]}}}} (either or both), got {rd!r}")
+    if not series:
+        raise ValueError("residue_direction was given but the row has no residue_series")
+    ref = sorted(float(t) for t, _ in series)
+    signed = None
+    if "signed_series" in rd:
+        signed = _check_direction_points(rd["signed_series"], "signed_series", ref)
+    probes = {}
+    if "probe_series" in rd:
+        ps = rd["probe_series"]
+        if not isinstance(ps, dict) or not ps:
+            raise ValueError(f"residue_direction probe_series must be a non-empty {{name: series}} mapping, got {ps!r}")
+        for name, pts in ps.items():
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError(f"residue_direction probe_series names must be non-empty text, got {name!r}")
+            probes[name] = _check_direction_points(pts, f"probe_series {name!r}", ref)
+    return signed, probes
+
+
+def direction_size_series(signed=None, probes=None):
+    """P75: the size of the shift. Absolute value of the signed series, or, when probes
+    are given, the mean of the absolute per-probe readings at each time."""
+    if probes:
+        by_t = {}
+        for pts in probes.values():
+            for t, y in pts:
+                by_t.setdefault(round(float(t), 9), []).append(abs(float(y)))
+        return [[t, sum(v) / len(v)] for t, v in sorted(by_t.items())]
+    return [[float(t), abs(float(y))] for t, y in sorted(signed, key=lambda p: float(p[0]))]
+
+
+def check_residue_direction(rd, series, result, size_results=None) -> Tuple[List[str], List[str]]:
+    """P75: return (flags, notes) on the direction of the residue readings.
+
+    size_results maps "signed" and/or "probes" to the row scored on that size-of-shift series."""
+    if rd is None:
+        return [], []
+    c = _check_residue_direction(rd, series)
+    if c is None:
+        return [], ["3.6 P75: the direction of the residue readings is unstated; 3.5 clips every value "
+                    "below 0 to 0, so a shift the other way is recorded as no mark."]
+    signed, probes = c
+    expected = set()
+    if signed is not None:
+        expected.add("signed")
+    if probes:
+        expected.add("probes")
+    if not expected:
+        return [], []
+    if size_results is None or set(size_results) != expected:
+        raise ValueError("check_residue_direction needs one scored result per size-of-shift series")
+    flags: List[str] = []
+    opposite = (signed is not None and any(y < 0 for _, y in signed)) or \
+        any(y < 0 for pts in probes.values() for _, y in pts)
+    if opposite:
+        flags.append("RESIDUE_OPPOSITE_DIRECTION")
+    cancel = False
+    if len(probes) >= 2:
+        per_t = {}
+        for pts in probes.values():
+            for t, y in pts:
+                per_t.setdefault(round(float(t), 9), []).append(y)
+        cancel = any(any(v > 0 for v in vs) and any(v < 0 for v in vs) for vs in per_t.values())
+    if cancel:
+        flags.append("RESIDUE_PROBES_CANCEL")
+
+    def desc(res):
+        rr = res.residue or {}
+        return f"Delta_0 {rr.get('delta_0')} ({rr.get('status')}) {res.band}"
+    per = "; ".join(f"{n}: {desc(res)}" for n, res in size_results.items())
+    notes = [f"3.6 P75: as recorded: {desc(result)}. Size of the shift: {per}."]
+    if opposite:
+        notes.append("3.6 P75: at least one reading is below the baseline; 3.5 clips it to 0.")
+    if cancel:
+        notes.append("3.6 P75: probes move opposite ways at the same time, so a signed average cancels them.")
+    other = sorted({res.band for res in size_results.values() if res.band != result.band})
+    if other:
+        flags.append("RESIDUE_DIRECTION_BAND_SENSITIVE")
+        notes.append(f"3.6 P75: scored on the size of the shift the band would be {' / '.join(other)}, not {result.band}.")
+    return flags, notes
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -3708,7 +3844,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
     residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68),
-    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73). P50 reads the existing
+    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -4031,6 +4167,24 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(cnflags)
     r.flags.extend(cnflags)
     r.notes.extend(cnnotes)
+    rdir = row.get("residue_direction")
+    rd_res = None
+    if rdir is not None:
+        dc = _check_residue_direction(rdir, kw["residue_series"])
+        if dc is not None and (dc[0] is not None or dc[1]):
+            rd_res = {}
+            if dc[0] is not None:
+                rd_res["signed"] = pif35.score(kw["bricks"], kw["cost_ratio"], kw["protects_continuity"],
+                                               kw["costable_self"], kw["interrupt_evidence"],
+                                               direction_size_series(signed=dc[0]), kw["residue_context"])
+            if dc[1]:
+                rd_res["probes"] = pif35.score(kw["bricks"], kw["cost_ratio"], kw["protects_continuity"],
+                                               kw["costable_self"], kw["interrupt_evidence"],
+                                               direction_size_series(probes=dc[1]), kw["residue_context"])
+    rdflags, rdnotes = check_residue_direction(rdir, kw["residue_series"], r, rd_res)
+    r.flags_36.extend(rdflags)
+    r.flags.extend(rdflags)
+    r.notes.extend(rdnotes)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None

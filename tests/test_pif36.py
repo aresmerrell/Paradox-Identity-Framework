@@ -1291,6 +1291,112 @@ class TestP73ResidueTimeOrigin(unittest.TestCase):
             self.assertFalse(any("3.6 P73" in n for n in r.notes), row["id"])
 
 
+
+class TestP75ResidueDirection(unittest.TestCase):
+    """P75: a residue reading can move the other way, and 3.5 records that as no mark."""
+
+    SET = {"RESIDUE_OPPOSITE_DIRECTION", "RESIDUE_PROBES_CANCEL", "RESIDUE_DIRECTION_BAND_SENSITIVE"}
+
+    @staticmethod
+    def flip(s):
+        return [[t, -y] for t, y in s]
+
+    def test_opposite_shift_moves_twelve_rows(self):
+        changed = []
+        for row in _rows():
+            s = row.get("residue_series")
+            if not s:
+                continue
+            a = pif35.score_row(row)
+            b = pif35.score_row(dict(row, residue_series=self.flip(s)))
+            if b.band != a.band:
+                changed.append(row["id"])
+            self.assertEqual(b.pct_35, a.pct_35, row["id"])
+        self.assertEqual(len(changed), 12)
+        self.assertIn("v21_interrupt_messy_no_body", changed)
+
+    def test_flipped_series_flags_opposite_and_band_sensitive(self):
+        dog = _by_id("grok_dog")
+        neg = self.flip(dog["residue_series"])
+        r = pif36.score_row(dict(dog, residue_series=neg, residue_direction={"signed_series": neg}))
+        self.assertEqual((r.band, r.residue["status"]), ("COIN", "NONE"))
+        self.assertIn("RESIDUE_OPPOSITE_DIRECTION", r.flags_36)
+        self.assertIn("RESIDUE_DIRECTION_BAND_SENSITIVE", r.flags_36)
+        self.assertIn("RESIDUE_CLAMPED", r.flags_36)
+        self.assertTrue(any("signed: Delta_0 0.65 (VALID) PATIENT" in n for n in r.notes))
+
+    def test_opposite_probes_flag_cancel(self):
+        dog = _by_id("grok_dog")
+        s = dog["residue_series"]
+        half = [[t, (y - 0.5 * y) / 2] for t, y in s]
+        r = pif36.score_row(dict(dog, residue_series=half,
+                                 residue_direction={"probe_series": {"a": s, "b": [[t, -0.5 * y] for t, y in s]}}))
+        self.assertEqual((r.band, r.residue["delta_0"]), ("COIN", 0.1625))
+        self.assertIn("RESIDUE_PROBES_CANCEL", r.flags_36)
+        self.assertIn("RESIDUE_OPPOSITE_DIRECTION", r.flags_36)
+        self.assertNotIn("RESIDUE_CLAMPED", r.flags_36)
+        full = [[t, 0.0] for t, _ in s]
+        r2 = pif36.score_row(dict(dog, residue_series=full,
+                                  residue_direction={"probe_series": {"a": s, "b": self.flip(s)}}))
+        self.assertEqual(r2.residue["status"], "NONE")
+        self.assertIn("RESIDUE_PROBES_CANCEL", r2.flags_36)
+        self.assertIn("RESIDUE_DIRECTION_BAND_SENSITIVE", r2.flags_36)
+
+    def test_same_direction_not_flagged(self):
+        dog = _by_id("grok_dog")
+        s = dog["residue_series"]
+        r = pif36.score_row(dict(dog, residue_direction={"signed_series": s, "probe_series": {"a": s, "b": s}}))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P75" in n for n in r.notes))
+
+    def test_unstated_gives_note_only(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), residue_direction="unstated"))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P75" in n and "unstated" in n for n in r.notes))
+
+    def test_rejects_bad_inputs(self):
+        dog = _by_id("grok_dog")
+        s = dog["residue_series"]
+        bad = (
+            "", "signed", 1, True, [], {},
+            {"signed_series": []}, {"signed_series": [[0, -1.5], [1, 0], [2, 0]]},
+            {"signed_series": [[0, True], [1, 0], [2, 0]]}, {"signed_series": [[0, float("nan")], [1, 0], [2, 0]]},
+            {"signed_series": [[0, 0.1]]}, {"signed_series": [[t, y, 1] for t, y in s]},
+            {"signed_series": s, "extra": 1},
+            {"probe_series": {}}, {"probe_series": {"": s}}, {"probe_series": {"a": [[0, 2.0]]}},
+            {"probe_series": "a"},
+        )
+        for rd in bad:
+            with self.assertRaises(ValueError, msg=repr(rd)):
+                pif36.score_row(dict(dog, residue_direction=rd))
+        with self.assertRaises(ValueError):
+            pif36.score_row(dict(_by_id("readme_psychopath"), residue_direction={"signed_series": [[0, 0.1]]}))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            r35 = pif35.score_row(row)
+            s = row.get("residue_series")
+            opts = ["unstated"]
+            if s:
+                opts += [{"signed_series": self.flip(s)},
+                         {"probe_series": {"a": s, "b": self.flip(s)}}]
+            for rd in opts:
+                try:
+                    r = pif36.score_row(dict(row, residue_direction=rd))
+                except ValueError:
+                    self.assertFalse(s, row["id"])
+                    continue
+                self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), (row["id"], rd))
+
+    def test_table_rows_unflagged(self):
+        for row in _rows():
+            self.assertNotIn("residue_direction", row)
+            r = pif36.score_row(row)
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P75" in n for n in r.notes), row["id"])
+
+
 if __name__ == "__main__":
     unittest.main()
 
