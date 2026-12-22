@@ -872,5 +872,59 @@ class TestResidueTimeOriginPinned(unittest.TestCase):
                                  pif35.score_row(row).pct_35, rid)
 
 
+
+class TestResidueDirectionPinned(unittest.TestCase):
+    """3.5 behaviour pinned (P75): residue readings below 0 are clipped to 0, so a shift to the
+    other side of the baseline is recorded as no mark, and opposite probes cancel when averaged."""
+
+    @staticmethod
+    def changed(transform):
+        out = {}
+        for row in TABLE["rows"]:
+            s = row.get("residue_series")
+            if not s:
+                continue
+            before = pif35.score_row(row)
+            after = pif35.score_row(dict(row, residue_series=transform(s)))
+            if after.band != before.band:
+                out[row["id"]] = (before.band, after.band)
+        return out
+
+    def test_opposite_shift_is_clipped_to_no_mark(self):
+        rows = {r["id"]: r for r in TABLE["rows"]}
+        flip = lambda s: [[t, -y] for t, y in s]
+        m = self.changed(flip)
+        self.assertEqual(len(m), 12)
+        self.assertEqual(sum(1 for v in m.values() if v == ("PATIENT", "COIN")), 11)
+        self.assertEqual(m["v21_interrupt_messy_no_body"], ("COIN", "EMPTY"))
+        dog = rows["grok_dog"]
+        f = pif35.score_row(dict(dog, residue_series=flip(dog["residue_series"])))
+        self.assertEqual((f.residue["status"], f.residue["delta_0"], f.band), ("NONE", 0.0, "COIN"))
+        # the size of the shift restores every row
+        size = lambda s: [[t, abs(y)] for t, y in flip(s)]
+        self.assertEqual(self.changed(size), {})
+        for rid, row in rows.items():
+            if row.get("residue_series"):
+                self.assertEqual(pif35.score_row(dict(row, residue_series=size(row["residue_series"]))).residue["delta_0"],
+                                 pif35.score_row(row).residue["delta_0"], rid)
+
+    def test_opposite_probes_cancel_when_averaged(self):
+        rows = {r["id"]: r for r in TABLE["rows"]}
+        half = lambda s: [[t, (y - 0.5 * y) / 2] for t, y in s]
+        m = self.changed(half)
+        self.assertEqual(len(m), 12)
+        dog = rows["grok_dog"]
+        h = pif35.score_row(dict(dog, residue_series=half(dog["residue_series"])))
+        self.assertEqual((h.residue["delta_0"], h.band), (0.1625, "COIN"))
+        full = lambda s: [[t, (y - y) / 2] for t, y in s]
+        self.assertEqual(len(self.changed(full)), 12)
+        self.assertEqual(pif35.score_row(dict(dog, residue_series=full(dog["residue_series"]))).residue["status"], "NONE")
+        # percentages never move: residue only gates the band
+        for rid, row in rows.items():
+            if row.get("residue_series"):
+                self.assertEqual(pif35.score_row(dict(row, residue_series=half(row["residue_series"]))).pct_35,
+                                 pif35.score_row(row).pct_35, rid)
+
+
 if __name__ == "__main__":
     unittest.main()
