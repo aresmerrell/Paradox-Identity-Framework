@@ -926,5 +926,73 @@ class TestResidueDirectionPinned(unittest.TestCase):
                                  pif35.score_row(row).pct_35, rid)
 
 
+class TestResidueReboundPinned(unittest.TestCase):
+    """3.5 behaviour pinned (P76): a late rebound past the baseline is clipped to 0, so it is
+    recorded as a clean return to normal; the early mark stays but the fitted shape and half-life change."""
+
+    @staticmethod
+    def rebound(s, k, b):
+        out = [list(q) for q in s]
+        for i in range(len(s) - k, len(s)):
+            out[i][1] = -b
+        return out
+
+    def test_postloss_late_rebound_fails_rule4(self):
+        rows = {r["id"]: r for r in TABLE["rows"]}
+        post = rows["grok_dog_postloss"]
+        s = post["residue_series"]
+        base = pif35.score_row(post)
+        self.assertEqual((base.band, base.residue["delta_0"], base.residue["half_life_hours"]),
+                         ("PATIENT", 0.85, 13.8629))
+        for b in (0.001, 0.05, 0.2, 0.5):
+            r = pif35.score_row(dict(post, residue_series=self.rebound(s, 3, b)))
+            self.assertEqual((r.band, r.residue["delta_0"], r.residue["half_life_hours"], r.residue["rule4_pass"]),
+                             ("COIN", 0.8957, 8.7878, False), b)
+            self.assertEqual(r.pct_35, base.pct_35)
+        # a true return to exactly 0 at those times gives the same result
+        zero = [list(q) for q in s]
+        for i in (5, 6, 7):
+            zero[i][1] = 0.0
+        z = pif35.score_row(dict(post, residue_series=zero))
+        self.assertEqual((z.band, z.residue["half_life_hours"]), ("COIN", 8.7878))
+        # scored on the size of the shift, a rebound of 0.2 keeps PATIENT
+        mag = [[t, abs(y)] for t, y in self.rebound(s, 3, 0.2)]
+        m = pif35.score_row(dict(post, residue_series=mag))
+        self.assertEqual((m.band, m.residue["delta_0"], m.residue["half_life_hours"], m.residue["rule4_pass"]),
+                         ("PATIENT", 0.8254, 17.1181, True))
+        # only the last 2 readings on the other side: stays PATIENT
+        self.assertEqual(pif35.score_row(dict(post, residue_series=self.rebound(s, 2, 0.2))).band, "PATIENT")
+
+    def test_interrupt_rows_keep_recorded_band_but_size_of_shift_moves_it(self):
+        rows = {r["id"]: r for r in TABLE["rows"]}
+        changed_fit = 0
+        n = 0
+        for rid, row in rows.items():
+            s = row.get("residue_series")
+            if not s:
+                continue
+            n += 1
+            a = pif35.score_row(row)
+            c = pif35.score_row(dict(row, residue_series=self.rebound(s, 3, 0.2)))
+            if c.residue["half_life_hours"] != a.residue["half_life_hours"]:
+                changed_fit += 1
+            if rid != "grok_dog_postloss":
+                self.assertEqual(c.band, a.band, rid)
+            self.assertEqual(c.pct_35, a.pct_35, rid)
+        self.assertEqual((n, changed_fit), (27, 23))
+        dog = rows["grok_dog"]
+        rec = pif35.score_row(dict(dog, residue_series=self.rebound(dog["residue_series"], 3, 0.05)))
+        self.assertEqual((rec.band, rec.residue["delta_0"], rec.residue["half_life_hours"]), ("PATIENT", 0.6571, 1.072))
+        for b, d0 in ((0.05, 0.6498), (0.2, 0.5854)):
+            m = pif35.score_row(dict(dog, residue_series=[[t, abs(y)] for t, y in self.rebound(dog["residue_series"], 3, b)]))
+            self.assertEqual((m.band, m.residue["delta_0"]), ("COIN", d0), b)
+        baby = rows["grok_baby"]
+        m = pif35.score_row(dict(baby, residue_series=[[t, abs(y)] for t, y in self.rebound(baby["residue_series"], 3, 0.2)]))
+        self.assertEqual((m.band, m.residue["delta_0"]), ("COIN", 0.6425))
+        messy = rows["v21_interrupt_messy_no_body"]
+        m = pif35.score_row(dict(messy, residue_series=[[t, abs(y)] for t, y in self.rebound(messy["residue_series"], 3, 0.2)]))
+        self.assertEqual((m.band, m.residue["delta_0"]), ("EMPTY", 0.3038))
+
+
 if __name__ == "__main__":
     unittest.main()
