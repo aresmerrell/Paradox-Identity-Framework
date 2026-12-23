@@ -3577,6 +3577,89 @@ def check_residue_direction(rd, series, result, size_results=None) -> Tuple[List
     return flags, notes
 
 # ---------------------------------------------------------------------------
+# P76: A late rebound past the baseline is clipped to a clean return to normal
+# ---------------------------------------------------------------------------
+# After returning toward its baseline a system can swing past it to the other side.
+# fit_residue clips every value below 0 to 0, so a late rebound is recorded as a clean
+# return to normal: the early mark stays, but the fitted shape and half-life change.
+# Checked Dec 22 2026 (pif35.py, species-table rows; last k readings replaced by -B):
+#   * last 3 readings on the other side: 23 of 27 residue rows get a different half-life;
+#     grok_dog_postloss PATIENT -> COIN for any rebound (Delta_0 0.85 -> 0.8957, half-life
+#     13.8629 h -> 8.7878 h, Rule 4 fails), the same as a true return to 0; on the size of
+#     the shift a rebound of 0.2 keeps it PATIENT (half-life 17.1181 h).
+#   * interrupt rows keep the recorded band, but on the size of the shift grok_dog is COIN
+#     from a rebound of 0.05; at 0.2 also grok_baby COIN and v21_interrupt_messy_no_body EMPTY.
+# Optional row key "residue_rebound": "unstated" (note only) or {"signed_series": [[t, y], ...]}
+#   (y in -1..1, same times as residue_series)
+#   a reading < 0 after an earlier reading > 0, with no later reading > 0  -> RESIDUE_LATE_REBOUND
+#   size-of-shift series (absolute signed series) in another band          -> RESIDUE_REBOUND_BAND_SENSITIVE
+# Flag only: the row is scored on residue_series as given. No species-table row has the key.
+RESIDUE_REBOUND_KEYS = ("signed_series",)
+
+
+def _check_residue_rebound(rb, series):
+    """Validate a residue_rebound value; return None for "unstated", else the signed series."""
+    if rb == "unstated":
+        return None
+    if not isinstance(rb, dict) or set(rb) != set(RESIDUE_REBOUND_KEYS):
+        raise ValueError("residue_rebound must be \"unstated\" or {'signed_series': [[t, y], ...]}, "
+                         f"got {rb!r}")
+    if not series:
+        raise ValueError("residue_rebound was given but the row has no residue_series")
+    ref = sorted(float(t) for t, _ in series)
+    try:
+        pts = _check_direction_points(rb["signed_series"], "signed_series", ref)
+    except ValueError as e:
+        raise ValueError(str(e).replace("residue_direction", "residue_rebound", 1))
+    return sorted(pts, key=lambda p: p[0])
+
+
+def is_late_rebound(signed) -> bool:
+    """P76: True when a reading below 0 comes after an earlier reading above 0 and no later
+    reading is above 0 (the series ends on the other side of the baseline)."""
+    ys = [float(y) for _, y in sorted(signed, key=lambda p: float(p[0]))]
+    neg = [i for i, y in enumerate(ys) if y < 0]
+    if not neg:
+        return False
+    first_neg = neg[0]
+    if not any(y > 0 for y in ys[:first_neg]):
+        return False
+    return not any(y > 0 for y in ys[first_neg + 1:])
+
+
+def check_residue_rebound(rb, series, result, size_result=None) -> Tuple[List[str], List[str]]:
+    """P76: return (flags, notes) on a late rebound past the baseline.
+
+    size_result is the row scored on the absolute value of the signed series."""
+    if rb is None:
+        return [], []
+    signed = _check_residue_rebound(rb, series)
+    if signed is None:
+        return [], ["3.6 P76: whether late readings went past the baseline is unstated; 3.5 clips every "
+                    "value below 0 to 0, so a late rebound is recorded as a clean return to normal."]
+    if size_result is None:
+        raise ValueError("check_residue_rebound needs the row scored on the size-of-shift series")
+
+    def desc(res):
+        rr = res.residue or {}
+        return (f"Delta_0 {rr.get('delta_0')} ({rr.get('status')}), half-life "
+                f"{rr.get('half_life_hours')} h, {res.band}")
+    flags: List[str] = []
+    notes = [f"3.6 P76: as recorded: {desc(result)}. Size of the shift: {desc(size_result)}."]
+    if is_late_rebound(signed):
+        flags.append("RESIDUE_LATE_REBOUND")
+        notes.append("3.6 P76: the series ends below the baseline after an earlier reading above it; "
+                     "3.5 clips those readings to 0, as if the system had returned to normal.")
+    elif any(y < 0 for _, y in signed):
+        notes.append("3.6 P76: a reading is below the baseline, but not as a late rebound (see P75).")
+    if size_result.band != result.band:
+        flags.append("RESIDUE_REBOUND_BAND_SENSITIVE")
+        notes.append(f"3.6 P76: scored on the size of the shift the band would be {size_result.band}, "
+                     f"not {result.band}.")
+    return flags, notes
+
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -3844,7 +3927,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
     residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68),
-    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75). P50 reads the existing
+    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -4185,6 +4268,18 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(rdflags)
     r.flags.extend(rdflags)
     r.notes.extend(rdnotes)
+    rreb = row.get("residue_rebound")
+    rb_res = None
+    if rreb is not None:
+        rb_signed = _check_residue_rebound(rreb, kw["residue_series"])
+        if rb_signed is not None:
+            rb_res = pif35.score(kw["bricks"], kw["cost_ratio"], kw["protects_continuity"],
+                                 kw["costable_self"], kw["interrupt_evidence"],
+                                 [[t, abs(y)] for t, y in rb_signed], kw["residue_context"])
+    rbflags, rbnotes = check_residue_rebound(rreb, kw["residue_series"], r, rb_res)
+    r.flags_36.extend(rbflags)
+    r.flags.extend(rbflags)
+    r.notes.extend(rbnotes)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None

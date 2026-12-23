@@ -3999,3 +3999,102 @@ class TestP74CostNoiseFloor(unittest.TestCase):
             r = pif36.score_row(row)
             self.assertFalse(self.SET & set(r.flags_36), row["id"])
             self.assertFalse(any("3.6 P74" in n for n in r.notes), row["id"])
+
+
+class TestP76ResidueRebound(unittest.TestCase):
+    """P76: a late rebound past the baseline is clipped to a clean return to normal."""
+
+    SET = {"RESIDUE_LATE_REBOUND", "RESIDUE_REBOUND_BAND_SENSITIVE"}
+
+    @staticmethod
+    def rebound(s, k, b):
+        out = [list(q) for q in s]
+        for i in range(len(s) - k, len(s)):
+            out[i][1] = -b
+        return out
+
+    def test_postloss_rebound_flags(self):
+        post = _by_id("grok_dog_postloss")
+        s = post["residue_series"]
+        for b in (0.05, 0.1):
+            sg = self.rebound(s, 3, b)
+            r = pif36.score_row(dict(post, residue_series=sg, residue_rebound={"signed_series": sg}))
+            self.assertEqual((r.band, r.residue["half_life_hours"]), ("COIN", 8.7878))
+            self.assertIn("RESIDUE_LATE_REBOUND", r.flags_36)
+            self.assertNotIn("RESIDUE_REBOUND_BAND_SENSITIVE", r.flags_36)
+        sg = self.rebound(s, 3, 0.2)
+        r = pif36.score_row(dict(post, residue_series=sg, residue_rebound={"signed_series": sg}))
+        self.assertEqual(r.band, "COIN")
+        self.assertIn("RESIDUE_LATE_REBOUND", r.flags_36)
+        self.assertIn("RESIDUE_REBOUND_BAND_SENSITIVE", r.flags_36)
+        self.assertTrue(any("half-life 17.1181 h, PATIENT" in n for n in r.notes))
+        self.assertIn("RESIDUE_CLAMPED", r.flags_36)
+
+    def test_interrupt_dog_rebound_band_sensitive(self):
+        dog = _by_id("grok_dog")
+        sg = self.rebound(dog["residue_series"], 3, 0.05)
+        r = pif36.score_row(dict(dog, residue_series=sg, residue_rebound={"signed_series": sg}))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertIn("RESIDUE_LATE_REBOUND", r.flags_36)
+        self.assertIn("RESIDUE_REBOUND_BAND_SENSITIVE", r.flags_36)
+
+    def test_no_rebound_not_flagged(self):
+        dog = _by_id("grok_dog")
+        s = dog["residue_series"]
+        r = pif36.score_row(dict(dog, residue_rebound={"signed_series": s}))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P76" in n for n in r.notes))
+        # below 0 only in the middle, then back above: not a late rebound
+        mid = [[t, y] for t, y in s]
+        mid[2][1] = -0.1
+        r2 = pif36.score_row(dict(dog, residue_rebound={"signed_series": mid}))
+        self.assertNotIn("RESIDUE_LATE_REBOUND", r2.flags_36)
+        # below 0 from the start: P75's opposite shift, not a late rebound
+        flip = [[t, -y] for t, y in s]
+        r3 = pif36.score_row(dict(dog, residue_series=flip, residue_rebound={"signed_series": flip}))
+        self.assertNotIn("RESIDUE_LATE_REBOUND", r3.flags_36)
+
+    def test_unstated_gives_note_only(self):
+        r = pif36.score_row(dict(_by_id("grok_dog"), residue_rebound="unstated"))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P76" in n and "unstated" in n for n in r.notes))
+
+    def test_rejects_bad_inputs(self):
+        dog = _by_id("grok_dog")
+        s = dog["residue_series"]
+        bad = (
+            "", "signed", 1, True, [], {},
+            {"signed_series": []}, {"signed_series": [[0, -1.5], [1, 0], [2, 0], [4, 0], [8, 0], [24, 0]]},
+            {"signed_series": [[0, True], [1, 0], [2, 0], [4, 0], [8, 0], [24, 0]]},
+            {"signed_series": [[0, float("nan")], [1, 0], [2, 0], [4, 0], [8, 0], [24, 0]]},
+            {"signed_series": [[0, 0.1]]},
+            {"signed_series": s, "extra": 1}, {"probe_series": s},
+        )
+        for rb in bad:
+            with self.assertRaises(ValueError, msg=repr(rb)):
+                pif36.score_row(dict(dog, residue_rebound=rb))
+        with self.assertRaises(ValueError):
+            pif36.score_row(dict(_by_id("readme_psychopath"), residue_rebound={"signed_series": [[0, 0.1]]}))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            r35 = pif35.score_row(row)
+            s = row.get("residue_series")
+            opts = ["unstated"]
+            if s:
+                opts += [{"signed_series": s}, {"signed_series": self.rebound(s, 2, 0.2)}]
+                if len(s) > 4:
+                    opts.append({"signed_series": self.rebound(s, 3, 0.2)})
+            for rb in opts:
+                r = pif36.score_row(dict(row, residue_rebound=rb))
+                self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), (row["id"], rb))
+
+    def test_table_rows_unflagged(self):
+        for row in _rows():
+            self.assertNotIn("residue_rebound", row)
+            r = pif36.score_row(row)
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P76" in n for n in r.notes), row["id"])
+            r35 = pif35.score_row(row)
+            self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
