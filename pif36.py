@@ -3660,6 +3660,143 @@ def check_residue_rebound(rb, series, result, size_result=None) -> Tuple[List[st
 
 
 # ---------------------------------------------------------------------------
+# P77: A residue reading can be an average over a stretch of time, not the mark at one instant
+# ---------------------------------------------------------------------------
+# The fit treats each reading as the mark at one instant t, but a reading is often an
+# average over a stretch (a behaviour scored over an observation period, a binned rate).
+# An average that starts at t (forward) or is centred on t is lower than the mark at t.
+# On a pure decay a forward window of length w multiplies every reading by
+# (1 - e^(-lambda w)) / (lambda w): lambda stays, Delta_0 shrinks.
+# Checked Dec 23 2026 (pif35.py, species-table rows; each reading = window average of the
+# row's own fitted curve):
+#   * forward 0.05 h: grok_dog 0.65 -> 0.6403, PATIENT -> COIN (any window drops it).
+#   * forward 0.5 h: also grok_baby 0.7 -> 0.6194, PATIENT -> COIN.
+#   * forward 1 h: 9 rows change (0.8 rows 0.8 -> 0.6016 PATIENT -> COIN).
+#   * forward 1.5 h: 11 rows; v3_ex2_taxed_protects 0.85 -> 0.6392 PATIENT -> COIN and
+#     v21_interrupt_messy_no_body 0.5 -> 0.3297 COIN -> EMPTY.
+#   * centred 1 h: grok_dog -> 0.5697 and grok_baby -> 0.6295, PATIENT -> COIN.
+#   * backward windows raise Delta_0; no row loses its band. grok_dog_postloss stays
+#     PATIENT with a 2 h forward window (0.85 -> 0.8089).
+# Optional row key "residue_reading_window": "unstated" (note only) or a non-empty mapping
+#   {"length_h": >= 0, "placement": "forward" | "centered" | "backward" | "instant" | "unstated",
+#    "instant_series": [[t, y], ...]}  (all optional)
+#   length_h > 0 and placement not instant          -> RESIDUE_READING_WINDOW
+#   instant estimate (or instant_series) in another band -> RESIDUE_WINDOW_BAND_SENSITIVE
+# Flag only: the row is scored on residue_series as given. No species-table row has the key.
+RESIDUE_WINDOW_KEYS = ("length_h", "placement", "instant_series")
+RESIDUE_WINDOW_PLACEMENTS = ("forward", "centered", "backward", "instant", "unstated")
+
+
+def _check_window_points(pts, series):
+    if not isinstance(pts, (list, tuple)) or not pts:
+        raise ValueError(f"residue_reading_window instant_series must be a non-empty list of [t, y], got {pts!r}")
+    out = []
+    for i, pt in enumerate(pts):
+        if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+            raise ValueError(f"residue_reading_window instant_series[{i}] must be [t, y], got {pt!r}")
+        for v in pt:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+                raise ValueError(f"residue_reading_window instant_series[{i}] must hold finite numbers, got {pt!r}")
+        t, y = float(pt[0]), float(pt[1])
+        if t < 0:
+            raise ValueError(f"residue_reading_window instant_series[{i}] time {t} must be >= 0")
+        if not 0.0 <= y <= 1.0:
+            raise ValueError(f"residue_reading_window instant_series[{i}] value {y} must be in 0..1")
+        out.append([t, y])
+    ref = sorted(float(t) for t, _ in series)
+    times = sorted(p[0] for p in out)
+    if len(times) != len(ref) or any(abs(a - b) > 1e-9 for a, b in zip(times, ref)):
+        raise ValueError("residue_reading_window instant_series times must match the residue_series times")
+    return out
+
+
+def _check_residue_reading_window(rw, series):
+    """Validate a residue_reading_window value; return None for "unstated",
+    else (length|None, placement, instant_series|None)."""
+    if rw == "unstated":
+        return None
+    if not isinstance(rw, dict) or not rw or not set(rw) <= set(RESIDUE_WINDOW_KEYS):
+        raise ValueError("residue_reading_window must be \"unstated\" or a non-empty {'length_h': number, "
+                         "'placement': ..., 'instant_series': [[t, y], ...]} (all optional), "
+                         f"got {rw!r}")
+    if not series:
+        raise ValueError("residue_reading_window was given but the row has no residue_series")
+    length = rw.get("length_h")
+    if length is not None:
+        if isinstance(length, bool) or not isinstance(length, (int, float)) or not math.isfinite(float(length)):
+            raise ValueError(f"residue_reading_window length_h must be a finite number, got {length!r}")
+        length = float(length)
+        if length < 0:
+            raise ValueError(f"residue_reading_window length_h must be >= 0, got {length}")
+    placement = rw.get("placement", "unstated")
+    if placement not in RESIDUE_WINDOW_PLACEMENTS:
+        raise ValueError(f"residue_reading_window placement must be one of {RESIDUE_WINDOW_PLACEMENTS}, got {placement!r}")
+    inst = _check_window_points(rw["instant_series"], series) if "instant_series" in rw else None
+    return length, placement, inst
+
+
+def window_average_ratio(t: float, lam: float, w: float, placement: str) -> float:
+    """P77: (average of Delta_0 e^(-lam s) over the reading window) / (value at t), for a pure decay."""
+    if w <= 0 or lam <= 0 or placement == "instant":
+        return 1.0
+    if placement == "centered":
+        a, b = max(0.0, t - w / 2.0), t + w / 2.0
+    elif placement == "backward":
+        a, b = max(0.0, t - w), t
+        if b <= a:
+            return 1.0
+    else:  # forward, or placement unstated (forward assumed)
+        a, b = t, t + w
+    return (math.exp(-lam * a) - math.exp(-lam * b)) / (lam * (b - a)) / math.exp(-lam * t)
+
+
+def instant_estimate_series(series, lam, w, placement):
+    """P77: divide each reading by its window-average factor (capped at 1)."""
+    return [[float(t), min(1.0, max(0.0, float(y)) / window_average_ratio(float(t), lam, w, placement))]
+            for t, y in series]
+
+
+def check_residue_reading_window(rw, series, result, alt_results=None) -> Tuple[List[str], List[str]]:
+    """P77: return (flags, notes) on readings that average over a stretch of time.
+
+    alt_results maps "instant estimate" and/or "instant series" to the row scored on it."""
+    if rw is None:
+        return [], []
+    c = _check_residue_reading_window(rw, series)
+    if c is None:
+        return [], ["3.6 P77: whether each residue reading was an instant or an average over a stretch "
+                    "of time is unstated; an average over a stretch lowers Delta_0."]
+    length, placement, inst = c
+    windowed = length is not None and length > 0 and placement != "instant"
+    ltxt = "length unstated" if length is None else f"{length:g} h"
+
+    def desc(res):
+        rr = res.residue or {}
+        return (f"Delta_0 {rr.get('delta_0')} ({rr.get('status')}), half-life "
+                f"{rr.get('half_life_hours')} h, {res.band}")
+    flags: List[str] = []
+    if windowed:
+        flags.append("RESIDUE_READING_WINDOW")
+    alt_results = alt_results or {}
+    if not alt_results:
+        if windowed:
+            return flags, [f"3.6 P77: reading window {ltxt}, placement {placement}; no instant estimate "
+                           "was made (the recorded fit has no decay rate, or no length was given)."]
+        return [], [f"3.6 P77: reading window {ltxt}, placement {placement}; readings treated as instants."]
+    per = "; ".join(f"{n}: {desc(res)}" for n, res in alt_results.items())
+    notes = [f"3.6 P77: reading window {ltxt}, placement {placement}; as recorded: {desc(result)}. "
+             f"Instant readings: {per}."]
+    if windowed:
+        notes.append("3.6 P77: each reading averages the mark over a stretch of time; 3.5 reads it as "
+                     "the mark at the instant t.")
+    other = sorted({res.band for res in alt_results.values() if res.band != result.band})
+    if other:
+        flags.append("RESIDUE_WINDOW_BAND_SENSITIVE")
+        notes.append(f"3.6 P77: scored on the instant readings the band would be {' / '.join(other)}, "
+                     f"not {result.band}.")
+    return flags, notes
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -3927,7 +4064,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
     residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68),
-    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76). P50 reads the existing
+    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76), residue_reading_window (P77). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -4280,6 +4417,37 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(rbflags)
     r.flags.extend(rbflags)
     r.notes.extend(rbnotes)
+    rwin = row.get("residue_reading_window")
+    rw_res = {}
+    if rwin is not None:
+        rwc = _check_residue_reading_window(rwin, kw["residue_series"])
+        if rwc is not None:
+            wl, wp, wi = rwc
+            if wl is not None and wl > 0 and wp != "instant":
+                lam_rec = (r.residue or {}).get("lambda_per_hour")
+                if lam_rec and lam_rec > 0 and (r.residue or {}).get("status") not in ("UNKNOWN", "INSUFFICIENT", "NONE"):
+                    est = instant_estimate_series(kw["residue_series"], float(lam_rec), wl, wp)
+                    for _ in range(5):
+                        er = pif35.score(kw["bricks"], kw["cost_ratio"], kw["protects_continuity"],
+                                         kw["costable_self"], kw["interrupt_evidence"], est, kw["residue_context"])
+                        l2 = (er.residue or {}).get("lambda_per_hour")
+                        if not l2 or l2 <= 0:
+                            break
+                        est2 = instant_estimate_series(kw["residue_series"], float(l2), wl, wp)
+                        if est2 == est:
+                            break
+                        est = est2
+                    rw_res["instant estimate"] = pif35.score(kw["bricks"], kw["cost_ratio"], kw["protects_continuity"],
+                                                             kw["costable_self"], kw["interrupt_evidence"], est,
+                                                             kw["residue_context"])
+            if wi is not None:
+                rw_res["instant series"] = pif35.score(kw["bricks"], kw["cost_ratio"], kw["protects_continuity"],
+                                                       kw["costable_self"], kw["interrupt_evidence"], wi,
+                                                       kw["residue_context"])
+    rwflags, rwnotes = check_residue_reading_window(rwin, kw["residue_series"], r, rw_res)
+    r.flags_36.extend(rwflags)
+    r.flags.extend(rwflags)
+    r.notes.extend(rwnotes)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None

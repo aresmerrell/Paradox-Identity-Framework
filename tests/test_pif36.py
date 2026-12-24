@@ -4098,3 +4098,133 @@ class TestP76ResidueRebound(unittest.TestCase):
             self.assertFalse(any("3.6 P76" in n for n in r.notes), row["id"])
             r35 = pif35.score_row(row)
             self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
+
+
+class TestP77ResidueReadingWindow(unittest.TestCase):
+    """P77: a residue reading can be an average over a stretch of time, not the mark at one instant."""
+
+    SET = {"RESIDUE_READING_WINDOW", "RESIDUE_WINDOW_BAND_SENSITIVE"}
+
+    @staticmethod
+    def windowed(row, w, placement):
+        f = pif35.fit_residue(row["residue_series"], row.get("residue_context", "interrupt"))
+        lam = f.lambda_per_hour
+        return [[t, min(1.0, y * pif36.window_average_ratio(t, lam, w, placement))]
+                for t, y in row["residue_series"]]
+
+    def test_dog_forward_window_flags(self):
+        dog = _by_id("grok_dog")
+        for w in (0.25, 1.0):
+            ws = self.windowed(dog, w, "forward")
+            r = pif36.score_row(dict(dog, residue_series=ws,
+                                     residue_reading_window={"length_h": w, "placement": "forward"}))
+            self.assertEqual(r.band, "COIN")
+            self.assertTrue(self.SET <= set(r.flags_36), w)
+            self.assertTrue(any("instant estimate: Delta_0 0.65 (VALID), half-life 1.1553 h, PATIENT" in n
+                                for n in r.notes), w)
+            self.assertEqual(r.pct_35, pif35.score_row(dog).pct_35)
+
+    def test_centered_window_and_no_body_row(self):
+        dog = _by_id("grok_dog")
+        ws = self.windowed(dog, 1.0, "centered")
+        r = pif36.score_row(dict(dog, residue_series=ws,
+                                 residue_reading_window={"length_h": 1.0, "placement": "centered"}))
+        self.assertEqual((r.band, r.residue["delta_0"]), ("COIN", 0.5697))
+        self.assertTrue(self.SET <= set(r.flags_36))
+        messy = _by_id("v21_interrupt_messy_no_body")
+        ws = self.windowed(messy, 1.5, "forward")
+        r = pif36.score_row(dict(messy, residue_series=ws,
+                                 residue_reading_window={"length_h": 1.5, "placement": "forward"}))
+        self.assertEqual((r.band, r.residue["delta_0"]), ("EMPTY", 0.3297))
+        self.assertTrue(self.SET <= set(r.flags_36))
+        self.assertTrue(any("would be COIN, not EMPTY" in n for n in r.notes))
+
+    def test_window_without_band_change_and_backward(self):
+        baby = _by_id("grok_baby")
+        ws = self.windowed(baby, 0.25, "forward")
+        r = pif36.score_row(dict(baby, residue_series=ws,
+                                 residue_reading_window={"length_h": 0.25, "placement": "forward"}))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertIn("RESIDUE_READING_WINDOW", r.flags_36)
+        self.assertNotIn("RESIDUE_WINDOW_BAND_SENSITIVE", r.flags_36)
+        dog = _by_id("grok_dog")
+        ws = self.windowed(dog, 1.0, "backward")
+        r = pif36.score_row(dict(dog, residue_series=ws,
+                                 residue_reading_window={"length_h": 1.0, "placement": "backward"}))
+        self.assertEqual((r.band, r.residue["delta_0"]), ("PATIENT", 0.6747))
+        self.assertIn("RESIDUE_READING_WINDOW", r.flags_36)
+        self.assertNotIn("RESIDUE_WINDOW_BAND_SENSITIVE", r.flags_36)
+
+    def test_instant_series_and_notes_only(self):
+        dog = _by_id("grok_dog")
+        ws = self.windowed(dog, 1.0, "forward")
+        r = pif36.score_row(dict(dog, residue_series=ws, residue_reading_window={
+            "length_h": 1.0, "placement": "forward", "instant_series": dog["residue_series"]}))
+        self.assertEqual(r.band, "COIN")
+        self.assertTrue(self.SET <= set(r.flags_36))
+        self.assertTrue(any("instant series: Delta_0 0.65" in n for n in r.notes))
+        # instant readings, or a zero-length window: note only
+        for rw in ({"placement": "instant"}, {"length_h": 0}, {"length_h": 1.0, "placement": "instant"}):
+            r = pif36.score_row(dict(dog, residue_reading_window=rw))
+            self.assertFalse(self.SET & set(r.flags_36), rw)
+            self.assertTrue(any("3.6 P77" in n for n in r.notes), rw)
+        r = pif36.score_row(dict(dog, residue_reading_window="unstated"))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P77" in n and "unstated" in n for n in r.notes))
+        # a window with no placement given assumes forward
+        r = pif36.score_row(dict(dog, residue_series=ws, residue_reading_window={"length_h": 1.0}))
+        self.assertTrue(self.SET <= set(r.flags_36))
+
+    def test_no_decay_rate_gives_note(self):
+        row = _by_id("readme_psychopath")
+        self.assertFalse(row.get("residue_series"))
+        fast = _by_id("v3_ex1_fluent_free")
+        r = pif36.score_row(dict(fast, residue_reading_window={"length_h": 1.0, "placement": "forward"}))
+        self.assertIn("RESIDUE_READING_WINDOW", r.flags_36)
+        self.assertEqual(r.band, pif35.score_row(fast).band)
+
+    def test_rejects_bad_inputs(self):
+        dog = _by_id("grok_dog")
+        s = dog["residue_series"]
+        bad = (
+            "", "window", 1, True, [], {},
+            {"length_h": -1}, {"length_h": True}, {"length_h": float("nan")}, {"length_h": "1"},
+            {"placement": "middle"}, {"extra": 1},
+            {"instant_series": []}, {"instant_series": [[0, 1.5]]},
+            {"instant_series": [[0, True]]}, {"instant_series": [[0, float("inf")]]},
+            {"instant_series": [[0, 0.1]]},
+        )
+        for rw in bad:
+            with self.assertRaises(ValueError, msg=repr(rw)):
+                pif36.score_row(dict(dog, residue_reading_window=rw))
+        with self.assertRaises(ValueError):
+            pif36.score_row(dict(_by_id("readme_psychopath"), residue_reading_window={"length_h": 1}))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            r35 = pif35.score_row(row)
+            s = row.get("residue_series")
+            opts = ["unstated"]
+            if s:
+                opts += [{"length_h": 1.0, "placement": "forward"}, {"length_h": 1.0, "placement": "centered"},
+                         {"length_h": 2.0, "placement": "backward"}, {"placement": "instant"},
+                         {"length_h": 1.0, "instant_series": s}]
+            for rw in opts:
+                extra = {}
+                if s and isinstance(rw, dict) and rw.get("length_h"):
+                    extra = {"residue_series": self.windowed(row, rw["length_h"], rw.get("placement", "forward"))}
+                    r35 = pif35.score_row(dict(row, **extra))
+                r = pif36.score_row(dict(row, residue_reading_window=rw, **extra))
+                self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), (row["id"], rw))
+
+    def test_table_rows_unflagged(self):
+        n = 0
+        for row in _rows():
+            n += 1
+            self.assertNotIn("residue_reading_window", row)
+            r = pif36.score_row(row)
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P77" in n_ for n_ in r.notes), row["id"])
+            r35 = pif35.score_row(row)
+            self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
+        self.assertEqual(n, 31)
