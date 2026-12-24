@@ -994,5 +994,87 @@ class TestResidueReboundPinned(unittest.TestCase):
         self.assertEqual((m.band, m.residue["delta_0"]), ("EMPTY", 0.3038))
 
 
+class TestResidueReadingWindowPinned(unittest.TestCase):
+    """3.5 behaviour pinned (P77): each residue reading is treated as the mark at one instant,
+    so a reading that is an average over a stretch of time lowers Delta_0 and can move the band."""
+
+    @staticmethod
+    def windowed(row, w, mode):
+        f = pif35.fit_residue(row["residue_series"], row.get("residue_context", "interrupt"))
+        d0, lam = f.delta_0, f.lambda_per_hour
+        out = []
+        for t, y in row["residue_series"]:
+            if mode == "fwd":
+                a, b = t, t + w
+            elif mode == "ctr":
+                a, b = max(0.0, t - w / 2), t + w / 2
+            else:
+                a, b = max(0.0, t - w), t
+                if b <= a:
+                    out.append([t, y])
+                    continue
+            ratio = (math.exp(-lam * a) - math.exp(-lam * b)) / (lam * (b - a)) / math.exp(-lam * t)
+            out.append([t, min(1.0, y * ratio)])
+        return out
+
+    def rows(self):
+        return {r["id"]: r for r in TABLE["rows"]}
+
+    def changed(self, rows, w, mode):
+        out = []
+        for rid, row in rows.items():
+            if not row.get("residue_series"):
+                continue
+            a = pif35.score_row(row)
+            b = pif35.score_row(dict(row, residue_series=self.windowed(row, w, mode)))
+            if a.band != b.band:
+                out.append(rid)
+            self.assertEqual(a.pct_35, b.pct_35, rid)
+        return sorted(out)
+
+    def test_forward_windows_lower_delta0(self):
+        rows = self.rows()
+        dog = rows["grok_dog"]
+        base = pif35.score_row(dog)
+        self.assertEqual((base.band, base.residue["delta_0"], base.residue["half_life_hours"]),
+                         ("PATIENT", 0.65, 1.1553))
+        for w, d0 in ((0.05, 0.6403), (0.25, 0.6036), (1.0, 0.4888)):
+            r = pif35.score_row(dict(dog, residue_series=self.windowed(dog, w, "fwd")))
+            self.assertEqual((r.band, r.residue["delta_0"], r.residue["half_life_hours"]),
+                             ("COIN", d0, 1.1553), w)
+        self.assertEqual(self.changed(rows, 0.05, "fwd"), ["grok_dog"])
+        self.assertEqual(self.changed(rows, 0.5, "fwd"), ["grok_baby", "grok_dog"])
+        baby = rows["grok_baby"]
+        self.assertEqual(pif35.score_row(dict(baby, residue_series=self.windowed(baby, 0.5, "fwd")))
+                         .residue["delta_0"], 0.6194)
+        self.assertEqual(len(self.changed(rows, 1.0, "fwd")), 9)
+        self.assertEqual(pif35.score_row(dict(rows["v21_embodied_stakes"], residue_series=self.windowed(
+            rows["v21_embodied_stakes"], 1.0, "fwd"))).residue["delta_0"], 0.6016)
+        self.assertEqual(len(self.changed(rows, 1.5, "fwd")), 11)
+        messy = rows["v21_interrupt_messy_no_body"]
+        m = pif35.score_row(dict(messy, residue_series=self.windowed(messy, 1.5, "fwd")))
+        self.assertEqual((m.band, m.residue["delta_0"]), ("EMPTY", 0.3297))
+        taxed = rows["v3_ex2_taxed_protects"]
+        x = pif35.score_row(dict(taxed, residue_series=self.windowed(taxed, 1.5, "fwd")))
+        self.assertEqual((x.band, x.residue["delta_0"]), ("COIN", 0.6392))
+
+    def test_centered_backward_and_slow_postloss(self):
+        rows = self.rows()
+        dog = rows["grok_dog"]
+        for w, d0 in ((0.25, 0.6279), (1.0, 0.5697)):
+            r = pif35.score_row(dict(dog, residue_series=self.windowed(dog, w, "ctr")))
+            self.assertEqual((r.band, r.residue["delta_0"]), ("COIN", d0), w)
+        self.assertEqual(pif35.score_row(dict(dog, residue_series=self.windowed(dog, 1.0, "ctr")))
+                         .residue["half_life_hours"], 1.3562)
+        self.assertEqual(self.changed(rows, 1.0, "ctr"), ["grok_baby", "grok_dog"])
+        # backward windows raise Delta_0: no row loses its band
+        self.assertEqual(self.changed(rows, 1.0, "back"), [])
+        b = pif35.score_row(dict(dog, residue_series=self.windowed(dog, 1.0, "back")))
+        self.assertEqual((b.band, b.residue["delta_0"]), ("PATIENT", 0.6747))
+        post = rows["grok_dog_postloss"]
+        p = pif35.score_row(dict(post, residue_series=self.windowed(post, 2.0, "fwd")))
+        self.assertEqual((p.band, p.residue["delta_0"]), ("PATIENT", 0.8089))
+
+
 if __name__ == "__main__":
     unittest.main()
