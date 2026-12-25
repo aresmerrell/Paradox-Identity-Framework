@@ -3796,6 +3796,150 @@ def check_residue_reading_window(rw, series, result, alt_results=None) -> Tuple[
                      f"not {result.band}.")
     return flags, notes
 
+
+# ---------------------------------------------------------------------------
+# P78: A residue reading can be one probe trial or a combination of several trials at the same time
+# ---------------------------------------------------------------------------
+# Each residue reading is one number, but it can be a single probe trial or several trials
+# run at the same time and combined. A failed trial (a dropout scored as 0) or a noisy
+# trial pulls a mean, while a median of three or more trials shrugs off one bad trial.
+# Checked Dec 24 2026 (pif35.py, species-table rows; each reading = mean or median of trials
+# at that time, the other trials on the row's own curve):
+#   * 3 trials, one a dropout (0), mean: 12 rows change: all 11 PATIENT rows -> COIN
+#     (grok_dog 0.65 -> 0.4333, grok_baby 0.7 -> 0.4667) and v21_interrupt_messy_no_body
+#     0.5 -> 0.3333 COIN -> EMPTY; the median of the same trials changes none.
+#   * 5 trials, one dropout, mean: 9 rows (the 0.8 rows 0.8 -> 0.64); 6, 8 or 10 trials:
+#     grok_dog and grok_baby; 20 trials: grok_dog (-> 0.6175).
+#   * 3 trials, one doubled (capped at 1), mean: 4 COIN rows -> PATIENT (grok_octopus
+#     0.55 -> 0.7011, readme_overheating_grok and two more 0.5 rows -> 0.6667); median: none.
+#   * dropout only in the first reading, 3 trials, mean: 10 PATIENT rows -> COIN
+#     (grok_dog -> 0.4581, half-life 1.1553 -> 1.7032 h).
+# Optional row key "residue_reading_trials": "unstated" (note only) or a non-empty mapping
+#   {"n_trials": int >= 1 or list of ints (one per reading), "combine": "single" | "mean" |
+#    "median" | "other" | "unstated", "trials": [[y, ...], ...]}  (all optional)
+#   trials lists the per-trial values of each reading, in the residue_series order.
+#   more than one trial per reading                         -> RESIDUE_READING_TRIALS
+#   mean or median of the trials lands in another band     -> RESIDUE_TRIALS_BAND_SENSITIVE
+# Flag only: the row is scored on residue_series as given. No species-table row has the key.
+RESIDUE_TRIALS_KEYS = ("n_trials", "combine", "trials")
+RESIDUE_TRIALS_COMBINE = ("single", "mean", "median", "other", "unstated")
+RESIDUE_TRIALS_MATCH_TOL = 0.0051
+
+
+def _median(vals):
+    s = sorted(vals)
+    n = len(s)
+    return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2.0
+
+
+def _check_residue_reading_trials(rt, series):
+    """Validate a residue_reading_trials value; return None for "unstated",
+    else (n_list|None, combine, trials|None) with trials in time order."""
+    if rt == "unstated":
+        return None
+    if not isinstance(rt, dict) or not rt or not set(rt) <= set(RESIDUE_TRIALS_KEYS):
+        raise ValueError("residue_reading_trials must be 'unstated' or a non-empty {'n_trials': int or "
+                         "[int, ...], 'combine': ..., 'trials': [[y, ...], ...]} (all optional), "
+                         f"got {rt!r}")
+    if not series:
+        raise ValueError("residue_reading_trials was given but the row has no residue_series")
+    order = sorted(range(len(series)), key=lambda i: float(series[i][0]))
+    n_read = len(series)
+
+    def _int_ok(v):
+        return not isinstance(v, bool) and isinstance(v, int) and v >= 1
+
+    n = rt.get("n_trials")
+    n_list = None
+    if n is not None:
+        if isinstance(n, (list, tuple)):
+            if len(n) != n_read or not all(_int_ok(v) for v in n):
+                raise ValueError("residue_reading_trials n_trials list must hold one integer >= 1 per "
+                                 f"reading ({n_read}), got {n!r}")
+            n_list = [int(n[i]) for i in order]
+        elif _int_ok(n):
+            n_list = [int(n)] * n_read
+        else:
+            raise ValueError("residue_reading_trials n_trials must be an integer >= 1 or a list of them, "
+                             f"got {n!r}")
+    combine = rt.get("combine", "unstated")
+    if combine not in RESIDUE_TRIALS_COMBINE:
+        raise ValueError(f"residue_reading_trials combine must be one of {RESIDUE_TRIALS_COMBINE}, got {combine!r}")
+    trials = None
+    if "trials" in rt:
+        tr = rt["trials"]
+        if not isinstance(tr, (list, tuple)) or len(tr) != n_read:
+            raise ValueError("residue_reading_trials trials must list the trial values of each of the "
+                             f"{n_read} readings, got {tr!r}")
+        checked = []
+        for i, one in enumerate(tr):
+            if not isinstance(one, (list, tuple)) or not one:
+                raise ValueError(f"residue_reading_trials trials[{i}] must be a non-empty list of trial values, got {one!r}")
+            vals = []
+            for v in one:
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+                    raise ValueError(f"residue_reading_trials trials[{i}] must hold finite numbers, got {one!r}")
+                if not 0.0 <= float(v) <= 1.0:
+                    raise ValueError(f"residue_reading_trials trials[{i}] value {v} must be in 0..1")
+                vals.append(float(v))
+            checked.append(vals)
+        trials = [checked[i] for i in order]
+        if n_list is not None and any(len(t) != k for t, k in zip(trials, n_list)):
+            raise ValueError("residue_reading_trials n_trials does not match the number of trial values given")
+        if n_list is None:
+            n_list = [len(t) for t in trials]
+    return n_list, combine, trials
+
+
+def check_residue_reading_trials(rt, series, result, alt_results=None) -> Tuple[List[str], List[str]]:
+    """P78: return (flags, notes) on readings built from one or several probe trials.
+
+    alt_results maps "mean of trials" and "median of trials" to the row scored on that series."""
+    if rt is None:
+        return [], []
+    c = _check_residue_reading_trials(rt, series)
+    if c is None:
+        return [], ["3.6 P78: whether each residue reading was a single probe trial or several trials "
+                    "combined is unstated; one failed or noisy trial moves a mean."]
+    n_list, combine, trials = c
+    if n_list is None:
+        return [], [f"3.6 P78: number of trials per reading unstated, combine {combine}."]
+    multi = max(n_list) > 1
+    counts = f"{n_list[0]}" if len(set(n_list)) == 1 else "/".join(str(k) for k in n_list)
+    if not multi:
+        return [], [f"3.6 P78: each reading is a single probe trial (n_trials {counts}, combine {combine})."]
+    flags = ["RESIDUE_READING_TRIALS"]
+    notes = [f"3.6 P78: readings combine trials (n_trials {counts}, combine {combine}); one failed or "
+             "noisy trial moves a mean, and a median of three or more trials does not."]
+
+    def desc(res):
+        rr = res.residue or {}
+        return (f"Delta_0 {rr.get('delta_0')} ({rr.get('status')}), half-life "
+                f"{rr.get('half_life_hours')} h, {res.band}")
+
+    alt_results = alt_results or {}
+    if trials is None:
+        notes.append("3.6 P78: per-trial values not given, so the mean and median of the trials were not scored.")
+        return flags, notes
+    ordered = sorted(series, key=lambda p: float(p[0]))
+    mean_s = [[float(p[0]), sum(t) / len(t)] for p, t in zip(ordered, trials)]
+    med_s = [[float(p[0]), _median(t)] for p, t in zip(ordered, trials)]
+    rec = [max(0.0, min(1.0, float(p[1]))) for p in ordered]
+    match = []
+    for name, s in (("mean", mean_s), ("median", med_s)):
+        if all(abs(p[1] - y) <= RESIDUE_TRIALS_MATCH_TOL for p, y in zip(s, rec)):
+            match.append(name)
+    notes.append(f"3.6 P78: as recorded: {desc(result)}. "
+                 + "; ".join(f"{n}: {desc(res)}" for n, res in alt_results.items())
+                 + (f". The recorded series matches the {' and the '.join(match)} of the trials."
+                    if match else ". The recorded series matches neither the mean nor the median of the trials."))
+    other = sorted({res.band for res in alt_results.values() if res.band != result.band})
+    if other:
+        flags.append("RESIDUE_TRIALS_BAND_SENSITIVE")
+        notes.append(f"3.6 P78: combined the other way the trials would band {' / '.join(other)}, "
+                     f"not {result.band}.")
+    return flags, notes
+
 # ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
@@ -4064,7 +4208,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
     residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68),
-    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76), residue_reading_window (P77). P50 reads the existing
+    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76), residue_reading_window (P77), residue_reading_trials (P78). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -4448,6 +4592,21 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(rwflags)
     r.flags.extend(rwflags)
     r.notes.extend(rwnotes)
+    rtri = row.get("residue_reading_trials")
+    rt_res = {}
+    if rtri is not None:
+        rtc = _check_residue_reading_trials(rtri, kw["residue_series"])
+        if rtc is not None and rtc[2] is not None and max(rtc[0]) > 1:
+            ordered = sorted(kw["residue_series"], key=lambda p: float(p[0]))
+            for name, fn in (("mean of trials", lambda t: sum(t) / len(t)), ("median of trials", _median)):
+                alt = [[float(p[0]), fn(t)] for p, t in zip(ordered, rtc[2])]
+                rt_res[name] = pif35.score(kw["bricks"], kw["cost_ratio"], kw["protects_continuity"],
+                                           kw["costable_self"], kw["interrupt_evidence"], alt,
+                                           kw["residue_context"])
+    rtflags, rtnotes = check_residue_reading_trials(rtri, kw["residue_series"], r, rt_res)
+    r.flags_36.extend(rtflags)
+    r.flags.extend(rtflags)
+    r.notes.extend(rtnotes)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None

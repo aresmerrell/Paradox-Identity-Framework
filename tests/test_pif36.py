@@ -4228,3 +4228,137 @@ class TestP77ResidueReadingWindow(unittest.TestCase):
             r35 = pif35.score_row(row)
             self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
         self.assertEqual(n, 31)
+
+
+
+class TestP78ResidueReadingTrials(unittest.TestCase):
+    """P78: a residue reading can be one probe trial or several trials at the same time combined."""
+
+    SET = {"RESIDUE_READING_TRIALS", "RESIDUE_TRIALS_BAND_SENSITIVE"}
+
+    @staticmethod
+    def trials(row, extra):
+        """Per reading: the row's own value repeated, plus the extra trial values from extra(y)."""
+        return [[y, y] + list(extra(y)) for _, y in row["residue_series"]]
+
+    @staticmethod
+    def combined(row, tr, how):
+        fn = (lambda v: sum(v) / len(v)) if how == "mean" else pif36._median
+        return [[t, fn(v)] for (t, _), v in zip(row["residue_series"], tr)]
+
+    def test_dropout_in_mean_flags_and_median_restores(self):
+        dog = _by_id("grok_dog")
+        tr = self.trials(dog, lambda y: [0.0])
+        ms = self.combined(dog, tr, "mean")
+        r = pif36.score_row(dict(dog, residue_series=ms, residue_reading_trials={"combine": "mean", "trials": tr}))
+        self.assertEqual((r.band, r.residue["delta_0"]), ("COIN", 0.4333))
+        self.assertTrue(self.SET <= set(r.flags_36))
+        self.assertTrue(any("median of trials: Delta_0 0.65 (VALID), half-life 1.1553 h, PATIENT" in n for n in r.notes))
+        self.assertTrue(any("matches the mean of the trials" in n for n in r.notes))
+        self.assertEqual(r.pct_35, pif35.score_row(dog).pct_35)
+        # recorded as the median: flagged as combined, but no band change
+        md = self.combined(dog, tr, "median")
+        r = pif36.score_row(dict(dog, residue_series=md, residue_reading_trials={"combine": "median", "trials": tr}))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertIn("RESIDUE_READING_TRIALS", r.flags_36)
+        # the mean of the same trials is COIN, so the band still depends on how they were combined
+        self.assertIn("RESIDUE_TRIALS_BAND_SENSITIVE", r.flags_36)
+        self.assertTrue(any("would band COIN, not PATIENT" in n for n in r.notes))
+
+    def test_spike_in_mean_lifts_octopus(self):
+        octo = _by_id("grok_octopus")
+        tr = self.trials(octo, lambda y: [min(1.0, 2 * y)])
+        ms = self.combined(octo, tr, "mean")
+        r = pif36.score_row(dict(octo, residue_series=ms, residue_reading_trials={"trials": tr}))
+        self.assertEqual((r.band, r.residue["delta_0"]), ("PATIENT", 0.7011))
+        self.assertTrue(self.SET <= set(r.flags_36))
+        self.assertTrue(any("would band COIN, not PATIENT" in n for n in r.notes))
+
+    def test_no_body_row_and_five_trials(self):
+        messy = _by_id("v21_interrupt_messy_no_body")
+        tr = self.trials(messy, lambda y: [0.0])
+        r = pif36.score_row(dict(messy, residue_series=self.combined(messy, tr, "mean"),
+                                 residue_reading_trials={"trials": tr}))
+        self.assertEqual((r.band, r.residue["delta_0"]), ("EMPTY", 0.3333))
+        self.assertTrue(self.SET <= set(r.flags_36))
+        stakes = _by_id("v21_embodied_stakes")
+        tr = [[y] * 4 + [0.0] for _, y in stakes["residue_series"]]
+        r = pif36.score_row(dict(stakes, residue_series=self.combined(stakes, tr, "mean"),
+                                 residue_reading_trials={"n_trials": 5, "combine": "mean", "trials": tr}))
+        self.assertEqual((r.band, r.residue["delta_0"]), ("COIN", 0.64))
+        self.assertTrue(self.SET <= set(r.flags_36))
+
+    def test_notes_only_cases(self):
+        dog = _by_id("grok_dog")
+        for rt in ("unstated", {"n_trials": 1}, {"n_trials": 1, "combine": "single"},
+                   {"combine": "mean"}, {"trials": [[y] for _, y in dog["residue_series"]]}):
+            r = pif36.score_row(dict(dog, residue_reading_trials=rt))
+            self.assertFalse(self.SET & set(r.flags_36), rt)
+            self.assertTrue(any("3.6 P78" in n for n in r.notes), rt)
+        r = pif36.score_row(dict(dog, residue_reading_trials={"n_trials": 3, "combine": "mean"}))
+        self.assertIn("RESIDUE_READING_TRIALS", r.flags_36)
+        self.assertNotIn("RESIDUE_TRIALS_BAND_SENSITIVE", r.flags_36)
+        self.assertTrue(any("per-trial values not given" in n for n in r.notes))
+        # per-reading counts
+        n = len(dog["residue_series"])
+        r = pif36.score_row(dict(dog, residue_reading_trials={"n_trials": [3] * n}))
+        self.assertIn("RESIDUE_READING_TRIALS", r.flags_36)
+
+    def test_trials_follow_residue_series_order(self):
+        dog = _by_id("grok_dog")
+        rev = list(reversed(dog["residue_series"]))
+        tr = [[y, y, 0.0] for _, y in rev]
+        ms = [[t, (2 * y) / 3] for t, y in rev]
+        r = pif36.score_row(dict(dog, residue_series=ms, residue_reading_trials={"trials": tr}))
+        self.assertEqual(r.band, "COIN")
+        self.assertTrue(self.SET <= set(r.flags_36))
+        self.assertTrue(any("matches the mean of the trials" in n for n in r.notes))
+
+    def test_rejects_bad_inputs(self):
+        dog = _by_id("grok_dog")
+        n = len(dog["residue_series"])
+        good = [[y, y, 0.0] for _, y in dog["residue_series"]]
+        bad = (
+            "", "trials", 3, True, [], {},
+            {"n_trials": 0}, {"n_trials": True}, {"n_trials": 2.5}, {"n_trials": [3] * (n - 1)},
+            {"n_trials": [3] * (n - 1) + [0]},
+            {"combine": "mode"}, {"extra": 1},
+            {"trials": []}, {"trials": good[:-1]}, {"trials": [[] for _ in range(n)]},
+            {"trials": [[1.5, 0.2]] + good[1:]}, {"trials": [[True, 0.2]] + good[1:]},
+            {"trials": [[float("nan"), 0.2]] + good[1:]}, {"trials": [[-0.1, 0.2]] + good[1:]},
+            {"trials": good, "n_trials": 2},
+        )
+        for rt in bad:
+            with self.assertRaises(ValueError, msg=repr(rt)):
+                pif36.score_row(dict(dog, residue_reading_trials=rt))
+        with self.assertRaises(ValueError):
+            pif36.score_row(dict(_by_id("readme_psychopath"), residue_reading_trials={"n_trials": 3}))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            s = row.get("residue_series")
+            opts = ["unstated"] + ([{"n_trials": 1}] if s else [])
+            variants = [({}, None)]
+            if s:
+                tr = [[y, y, 0.0] for _, y in s]
+                opts += [{"n_trials": 3, "combine": "mean"}, {"trials": tr, "combine": "mean"},
+                         {"trials": tr, "combine": "median"}]
+                variants = [({}, None), ({"residue_series": self.combined(row, tr, "mean")}, tr),
+                            ({"residue_series": self.combined(row, tr, "median")}, tr)]
+            for extra, _ in variants:
+                r35 = pif35.score_row(dict(row, **extra))
+                for rt in opts:
+                    r = pif36.score_row(dict(row, residue_reading_trials=rt, **extra))
+                    self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), (row["id"], rt))
+
+    def test_table_rows_unflagged(self):
+        n = 0
+        for row in _rows():
+            n += 1
+            self.assertNotIn("residue_reading_trials", row)
+            r = pif36.score_row(row)
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P78" in n_ for n_ in r.notes), row["id"])
+            r35 = pif35.score_row(row)
+            self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
+        self.assertEqual(n, 31)
