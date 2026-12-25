@@ -1076,5 +1076,102 @@ class TestResidueReadingWindowPinned(unittest.TestCase):
         self.assertEqual((p.band, p.residue["delta_0"]), ("PATIENT", 0.8089))
 
 
+class TestResidueReadingTrialsPinned(unittest.TestCase):
+    """3.5 behaviour pinned (P78): each residue reading is one number, and 3.5 does not record
+    whether it was one probe trial or several trials combined, so one failed or noisy trial
+    inside a mean moves Delta_0 and can move the band."""
+
+    @staticmethod
+    def combined(row, extra, how, only_first=False):
+        out = []
+        for i, (t, y) in enumerate(row["residue_series"]):
+            vals = [y, y] + list(extra(y)) if (i == 0 or not only_first) else [y]
+            if how == "mean":
+                v = sum(vals) / len(vals)
+            else:
+                s = sorted(vals)
+                n = len(s)
+                v = s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
+            out.append([t, v])
+        return out
+
+    def rows(self):
+        return {r["id"]: r for r in TABLE["rows"]}
+
+    def changed(self, rows, extra, how, only_first=False):
+        out = []
+        for rid, row in rows.items():
+            if not row.get("residue_series"):
+                continue
+            a = pif35.score_row(row)
+            b = pif35.score_row(dict(row, residue_series=self.combined(row, extra, how, only_first)))
+            if a.band != b.band:
+                out.append(rid)
+            self.assertEqual(a.pct_35, b.pct_35, rid)
+        return sorted(out)
+
+    def test_one_dropout_in_mean_vs_median(self):
+        rows = self.rows()
+        zero = lambda y: [0.0]
+        dog = rows["grok_dog"]
+        base = pif35.score_row(dog)
+        self.assertEqual((base.band, base.residue["delta_0"], base.residue["half_life_hours"]),
+                         ("PATIENT", 0.65, 1.1553))
+        r = pif35.score_row(dict(dog, residue_series=self.combined(dog, zero, "mean")))
+        self.assertEqual((r.band, r.residue["delta_0"], r.residue["half_life_hours"]),
+                         ("COIN", 0.4333, 1.1553))
+        twelve = self.changed(rows, zero, "mean")
+        self.assertEqual(len(twelve), 12)
+        self.assertIn("grok_dog_postloss", twelve)
+        self.assertIn("v21_interrupt_messy_no_body", twelve)
+        messy = rows["v21_interrupt_messy_no_body"]
+        m = pif35.score_row(dict(messy, residue_series=self.combined(messy, zero, "mean")))
+        self.assertEqual((m.band, m.residue["delta_0"]), ("EMPTY", 0.3333))
+        baby = rows["grok_baby"]
+        self.assertEqual(pif35.score_row(dict(baby, residue_series=self.combined(baby, zero, "mean")))
+                         .residue["delta_0"], 0.4667)
+        # the median of the same three trials is the true mark
+        self.assertEqual(self.changed(rows, zero, "median"), [])
+        # one dropout in 5 trials: 9 rows; in 20 trials: only the dog
+        five = self.changed(rows, lambda y: [0.0], "mean")
+        self.assertEqual(len(five), 12)
+        out = []
+        for rid, row in rows.items():
+            if not row.get("residue_series"):
+                continue
+            s = [[t, y * 4 / 5] for t, y in row["residue_series"]]
+            if pif35.score_row(row).band != pif35.score_row(dict(row, residue_series=s)).band:
+                out.append(rid)
+        self.assertEqual(len(out), 9)
+        out = [rid for rid, row in rows.items() if row.get("residue_series")
+               and pif35.score_row(row).band != pif35.score_row(
+                   dict(row, residue_series=[[t, y * 19 / 20] for t, y in row["residue_series"]])).band]
+        self.assertEqual(out, ["grok_dog"])
+
+    def test_noisy_trial_first_reading_and_postloss(self):
+        rows = self.rows()
+        spike = lambda y: [min(1.0, 2 * y)]
+        self.assertEqual(self.changed(rows, spike, "mean"),
+                         sorted(["grok_octopus", "readme_overheating_grok",
+                                 "git_v2_overheating_grok_vector", "v14_whole_hive"]))
+        self.assertEqual(self.changed(rows, spike, "median"), [])
+        octo = rows["grok_octopus"]
+        o = pif35.score_row(dict(octo, residue_series=self.combined(octo, spike, "mean")))
+        self.assertEqual((o.band, o.residue["delta_0"]), ("PATIENT", 0.7011))
+        self.assertEqual(self.changed(rows, lambda y: [0.5 * y], "mean"), ["grok_baby", "grok_dog"])
+        self.assertEqual(self.changed(rows, lambda y: [0.5 * y], "median"), [])
+        # dropout only in the first reading
+        first = self.changed(rows, lambda y: [0.0], "mean", only_first=True)
+        self.assertEqual(len(first), 10)
+        self.assertNotIn("grok_dog_postloss", first)
+        dog = rows["grok_dog"]
+        d = pif35.score_row(dict(dog, residue_series=self.combined(dog, lambda y: [0.0], "mean", True)))
+        self.assertEqual((d.band, d.residue["delta_0"], d.residue["half_life_hours"]),
+                         ("COIN", 0.4581, 1.7032))
+        post = rows["grok_dog_postloss"]
+        p = pif35.score_row(dict(post, residue_series=self.combined(post, lambda y: [0.0], "mean")))
+        self.assertEqual((p.band, p.residue["delta_0"], p.residue["rule4_pass"]), ("COIN", 0.5667, True))
+
+
 if __name__ == "__main__":
     unittest.main()
