@@ -3941,6 +3941,128 @@ def check_residue_reading_trials(rt, series, result, alt_results=None) -> Tuple[
     return flags, notes
 
 # ---------------------------------------------------------------------------
+# P79: The baseline a residue reading is measured from can move during the run
+# ---------------------------------------------------------------------------
+# A residue reading is the system's level minus its normal level on the probe (P72).
+# That normal level moves with the time of day, fatigue or arousal, a drifting sensor,
+# or a session that slowly settles. If the baseline is one fixed level (a single
+# pre-interrupt reading), the movement stays in the series and each reading is shifted
+# by an amount that grows with time. 3.5 never records whether the baseline was fixed
+# or tracked over the run, or how the normal level moved.
+# Checked Dec 25 2026 (pif35.py, species-table rows with residue_series -> y + k*t,
+# clipped to 0..1):
+#   * normal level rises (k > 0): any rise drops grok_dog PATIENT -> COIN
+#     (0.001/h: 0.65 -> 0.6492). 0.0113/h: grok_dog_postloss FROZEN -> COIN (2 rows).
+#     0.015/h: 3 rows, also v21_interrupt_messy_no_body 0.5 -> 0.2599 FROZEN, COIN -> EMPTY.
+#     0.02/h: 4 rows, also grok_baby 0.7 -> 0.3808. 0.025/h: 12 rows, all 11 PATIENT
+#     rows -> COIN and messy no-body -> EMPTY.
+#   * normal level falls (k < 0): about 0.0018/h drops grok_dog_postloss PATIENT -> COIN
+#     (Delta_0 0.85 -> 0.8620, half-life 13.8629 -> 11.6745 h, Rule 4 fails).
+#   Percentages never move (residue only gates the band).
+# Optional row key "residue_baseline_drift": "unstated" (note only) or a non-empty mapping
+#   {"baseline_kind": "fixed" | "tracked" | "none" | "unstated",
+#    "drift_per_hour": number in -1..1 (recorded readings sit this much above the mark
+#                      per hour; corrected = residue_series - drift_per_hour * t, clipped 0..1),
+#    "tracked_series": [[t, y], ...]}   (all optional; same times as residue_series)
+#   drift_per_hour not 0, or baseline_kind "fixed" and span >= 24 h   -> RESIDUE_BASELINE_DRIFT
+#   corrected or tracked series lands in another band                 -> RESIDUE_DRIFT_BAND_SENSITIVE
+# Flag only: the row is scored on residue_series as given. No species-table row has the key.
+RESIDUE_DRIFT_KEYS = ("baseline_kind", "drift_per_hour", "tracked_series")
+RESIDUE_DRIFT_KINDS = ("fixed", "tracked", "none", "unstated")
+RESIDUE_DRIFT_FIXED_SPAN_H = 24.0
+
+
+def _check_residue_baseline_drift(bd, series):
+    """Validate a residue_baseline_drift value; return None for "unstated",
+    else (kind, drift|None, corrected|None, tracked|None)."""
+    if bd == "unstated":
+        return None
+    if not isinstance(bd, dict) or not bd or not set(bd) <= set(RESIDUE_DRIFT_KEYS):
+        raise ValueError("residue_baseline_drift must be 'unstated' or a non-empty {'baseline_kind': ..., "
+                         "'drift_per_hour': number, 'tracked_series': [[t, y], ...]} (all optional), "
+                         f"got {bd!r}")
+    if not series:
+        raise ValueError("residue_baseline_drift was given but the row has no residue_series")
+    kind = bd.get("baseline_kind", "unstated")
+    if kind not in RESIDUE_DRIFT_KINDS:
+        raise ValueError(f"residue_baseline_drift baseline_kind must be one of {RESIDUE_DRIFT_KINDS}, got {kind!r}")
+    k = bd.get("drift_per_hour")
+    corrected = None
+    if k is not None:
+        if isinstance(k, bool) or not isinstance(k, (int, float)) or not math.isfinite(float(k)):
+            raise ValueError(f"residue_baseline_drift drift_per_hour must be a finite number, got {k!r}")
+        k = float(k)
+        if not -1.0 <= k <= 1.0:
+            raise ValueError(f"residue_baseline_drift drift_per_hour must be in -1..1, got {k}")
+        corrected = [[float(t), round(min(1.0, max(0.0, float(y) - k * float(t))), 6)] for t, y in series]
+    tracked = None
+    if "tracked_series" in bd:
+        ts = bd["tracked_series"]
+        if not isinstance(ts, (list, tuple)) or not ts:
+            raise ValueError(f"residue_baseline_drift tracked_series must be a non-empty list of [t, y], got {ts!r}")
+        out = []
+        for i, pt in enumerate(ts):
+            if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+                raise ValueError(f"residue_baseline_drift tracked_series[{i}] must be [t, y], got {pt!r}")
+            for v in pt:
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+                    raise ValueError(f"residue_baseline_drift tracked_series[{i}] must hold finite numbers, got {pt!r}")
+            t, y = float(pt[0]), float(pt[1])
+            if t < 0:
+                raise ValueError(f"residue_baseline_drift tracked_series[{i}] time {t} must be >= 0")
+            if not 0.0 <= y <= 1.0:
+                raise ValueError(f"residue_baseline_drift tracked_series[{i}] value {y} must be in 0..1")
+            out.append([t, y])
+        want = sorted(float(p[0]) for p in series)
+        if sorted(p[0] for p in out) != want:
+            raise ValueError("residue_baseline_drift tracked_series must use the same times as residue_series")
+        tracked = out
+    return kind, k, corrected, tracked
+
+
+def check_residue_baseline_drift(bd, series, result, alt_results=None) -> Tuple[List[str], List[str]]:
+    """P79: return (flags, notes) on a baseline that may move during the run.
+
+    alt_results maps "drift-corrected" (when drift_per_hour is given) and/or
+    "tracked baseline" (when tracked_series is given) to the row scored on that series."""
+    if bd is None:
+        return [], []
+    c = _check_residue_baseline_drift(bd, series)
+    if c is None:
+        return [], ["3.6 P79: whether the residue baseline was one fixed level or tracked over the run "
+                    "is unstated; a normal level that moves during the run shifts later readings."]
+    kind, k, corrected, tracked = c
+    times = [float(p[0]) for p in series]
+    span = max(times) - min(times)
+    flags: List[str] = []
+    if (k is not None and abs(k) > 1e-12) or (kind == "fixed" and span >= RESIDUE_DRIFT_FIXED_SPAN_H):
+        flags.append("RESIDUE_BASELINE_DRIFT")
+
+    def desc(res):
+        rr = res.residue or {}
+        return (f"Delta_0 {rr.get('delta_0')} ({rr.get('status')}), half-life "
+                f"{rr.get('half_life_hours')} h, {res.band}")
+
+    alt_results = alt_results or {}
+    k_txt = "" if k is None else f", drift {k:+g}/h"
+    if not alt_results:
+        if flags:
+            notes = [f"3.6 P79: baseline kind {kind}{k_txt}, series span {span:g} h; a fixed baseline over a "
+                     "long run keeps any movement of the normal level in the series."]
+        else:
+            notes = [f"3.6 P79: baseline kind {kind}{k_txt}; no drift or tracked baseline recorded."]
+        return flags, notes
+    notes = [f"3.6 P79: baseline kind {kind}{k_txt}; as recorded: {desc(result)}. "
+             + "; ".join(f"{n}: {desc(res)}" for n, res in alt_results.items()) + "."]
+    other = sorted({res.band for res in alt_results.values() if res.band != result.band})
+    if other:
+        flags.append("RESIDUE_DRIFT_BAND_SENSITIVE")
+        notes.append(f"3.6 P79: with the baseline drift taken out the band would be {' / '.join(other)}, "
+                     f"not {result.band}.")
+    return flags, notes
+
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -4208,7 +4330,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
     residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68),
-    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76), residue_reading_window (P77), residue_reading_trials (P78). P50 reads the existing
+    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76), residue_reading_window (P77), residue_reading_trials (P78), residue_baseline_drift (P79). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -4607,6 +4729,23 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(rtflags)
     r.flags.extend(rtflags)
     r.notes.extend(rtnotes)
+    bdrift = row.get("residue_baseline_drift")
+    bd_res = {}
+    if bdrift is not None:
+        dc = _check_residue_baseline_drift(bdrift, kw["residue_series"])
+        if dc is not None:
+            if dc[2] is not None:
+                bd_res["drift-corrected"] = pif35.score(kw["bricks"], kw["cost_ratio"], kw["protects_continuity"],
+                                                        kw["costable_self"], kw["interrupt_evidence"], dc[2],
+                                                        kw["residue_context"])
+            if dc[3] is not None:
+                bd_res["tracked baseline"] = pif35.score(kw["bricks"], kw["cost_ratio"], kw["protects_continuity"],
+                                                         kw["costable_self"], kw["interrupt_evidence"], dc[3],
+                                                         kw["residue_context"])
+    bdflags, bdnotes = check_residue_baseline_drift(bdrift, kw["residue_series"], r, bd_res)
+    r.flags_36.extend(bdflags)
+    r.flags.extend(bdflags)
+    r.notes.extend(bdnotes)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None

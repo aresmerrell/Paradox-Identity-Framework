@@ -1397,6 +1397,116 @@ class TestP75ResidueDirection(unittest.TestCase):
             self.assertFalse(any("3.6 P75" in n for n in r.notes), row["id"])
 
 
+class TestP79ResidueBaselineDrift(unittest.TestCase):
+    """P79: the baseline a residue reading is measured from can move during the run."""
+
+    SET = {"RESIDUE_BASELINE_DRIFT", "RESIDUE_DRIFT_BAND_SENSITIVE"}
+
+    @staticmethod
+    def drifted(row, k):
+        return [[t, max(0.0, min(1.0, y + k * t))] for t, y in row["residue_series"]]
+
+    def test_rising_normal_flags_dog_and_correction(self):
+        dog = _by_id("grok_dog")
+        ds = self.drifted(dog, 0.01)
+        r = pif36.score_row(dict(dog, residue_series=ds,
+                                 residue_baseline_drift={"baseline_kind": "fixed", "drift_per_hour": 0.01}))
+        self.assertEqual((r.band, r.residue["delta_0"]), ("COIN", 0.6394))
+        self.assertTrue(self.SET <= set(r.flags_36))
+        self.assertTrue(any("drift-corrected: Delta_0 0.65 (VALID)" in n and "PATIENT" in n for n in r.notes))
+        self.assertEqual(r.pct_35, pif35.score_row(dog).pct_35)
+
+    def test_falling_normal_postloss_rule4(self):
+        post = _by_id("grok_dog_postloss")
+        ds = self.drifted(post, -0.002)
+        r = pif36.score_row(dict(post, residue_series=ds,
+                                 residue_baseline_drift={"drift_per_hour": -0.002}))
+        self.assertEqual((r.band, r.residue["delta_0"], r.residue["rule4_pass"]), ("COIN", 0.8624, False))
+        self.assertTrue(self.SET <= set(r.flags_36))
+        self.assertTrue(any("would be PATIENT, not COIN" in n for n in r.notes))
+        # tracked baseline given as the row's own curve: same comparison
+        r = pif36.score_row(dict(post, residue_series=ds,
+                                 residue_baseline_drift={"baseline_kind": "tracked",
+                                                         "tracked_series": post["residue_series"]}))
+        self.assertEqual(r.band, "COIN")
+        self.assertIn("RESIDUE_DRIFT_BAND_SENSITIVE", r.flags_36)
+        self.assertNotIn("RESIDUE_BASELINE_DRIFT", r.flags_36)
+
+    def test_no_body_row_frozen(self):
+        messy = _by_id("v21_interrupt_messy_no_body")
+        r = pif36.score_row(dict(messy, residue_series=self.drifted(messy, 0.015),
+                                 residue_baseline_drift={"drift_per_hour": 0.015}))
+        self.assertEqual((r.band, r.residue["delta_0"], r.residue["status"]), ("EMPTY", 0.2599, "FROZEN"))
+        self.assertTrue(self.SET <= set(r.flags_36))
+
+    def test_fixed_baseline_long_span_and_notes_only(self):
+        post = _by_id("grok_dog_postloss")
+        r = pif36.score_row(dict(post, residue_baseline_drift={"baseline_kind": "fixed"}))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertIn("RESIDUE_BASELINE_DRIFT", r.flags_36)
+        self.assertNotIn("RESIDUE_DRIFT_BAND_SENSITIVE", r.flags_36)
+        dog = _by_id("grok_dog")
+        for bd in ("unstated", {"baseline_kind": "tracked"},
+                   {"drift_per_hour": 0.0}, {"baseline_kind": "none"}):
+            r = pif36.score_row(dict(dog, residue_baseline_drift=bd))
+            self.assertFalse(self.SET & set(r.flags_36), bd)
+            self.assertTrue(any("3.6 P79" in n for n in r.notes), bd)
+        # drift recorded but corrected band unchanged
+        r = pif36.score_row(dict(dog, residue_baseline_drift={"drift_per_hour": 0.0001}))
+        self.assertIn("RESIDUE_BASELINE_DRIFT", r.flags_36)
+
+    def test_rejects_bad_inputs(self):
+        dog = _by_id("grok_dog")
+        s = dog["residue_series"]
+        bad = (
+            "", "fixed", 3, True, [], {},
+            {"baseline_kind": "moving"}, {"extra": 1},
+            {"drift_per_hour": True}, {"drift_per_hour": "0.1"}, {"drift_per_hour": float("nan")},
+            {"drift_per_hour": 1.5}, {"drift_per_hour": -1.5},
+            {"tracked_series": []}, {"tracked_series": s[:-1]},
+            {"tracked_series": [[t, 1.5] for t, _ in s]},
+            {"tracked_series": [[t, True] for t, _ in s]},
+            {"tracked_series": [[-1, 0.2]] + [list(p) for p in s[1:]]},
+            {"tracked_series": [[t] for t, _ in s]},
+        )
+        for bd in bad:
+            with self.assertRaises(ValueError, msg=repr(bd)):
+                pif36.score_row(dict(dog, residue_baseline_drift=bd))
+        with self.assertRaises(ValueError):
+            pif36.score_row(dict(_by_id("readme_psychopath"), residue_baseline_drift={"drift_per_hour": 0.01}))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            s = row.get("residue_series")
+            variants = [({}, None)]
+            opts = ["unstated"]
+            if s:
+                for k in (0.015, -0.002, 0.025):
+                    variants.append(({"residue_series": self.drifted(row, k)}, k))
+                opts += [{"baseline_kind": "fixed"}, {"drift_per_hour": 0.01}, {"drift_per_hour": -0.002},
+                         {"baseline_kind": "tracked", "tracked_series": s}]
+            for extra, k in variants:
+                # the key is flag only: adding it never moves the band 3.6 gives the same series
+                plain = pif36.score_row(dict(row, **extra))
+                for bd in opts:
+                    r = pif36.score_row(dict(row, residue_baseline_drift=bd, **extra))
+                    self.assertEqual((r.band, r.pct_35), (plain.band, plain.pct_35), (row["id"], bd, k))
+                if not extra:
+                    r35 = pif35.score_row(row)
+                    self.assertEqual((plain.band, plain.pct_35), (r35.band, r35.pct_35), row["id"])
+
+    def test_table_rows_unflagged(self):
+        n = 0
+        for row in _rows():
+            n += 1
+            self.assertNotIn("residue_baseline_drift", row)
+            r = pif36.score_row(row)
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P79" in n_ for n_ in r.notes), row["id"])
+            r35 = pif35.score_row(row)
+            self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
+        self.assertEqual(n, 31)
+
 if __name__ == "__main__":
     unittest.main()
 
