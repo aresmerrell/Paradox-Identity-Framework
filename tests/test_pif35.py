@@ -1173,5 +1173,67 @@ class TestResidueReadingTrialsPinned(unittest.TestCase):
         self.assertEqual((p.band, p.residue["delta_0"], p.residue["rule4_pass"]), ("COIN", 0.5667, True))
 
 
+class TestResidueBaselineDriftPinned(unittest.TestCase):
+    """3.5 behaviour pinned (P79): a residue reading is measured from a baseline that 3.5
+    treats as fixed, so a normal level that moves during the run shifts later readings by
+    an amount that grows with time and can move the band."""
+
+    @staticmethod
+    def drifted(row, k):
+        return [[t, max(0.0, min(1.0, y + k * t))] for t, y in row["residue_series"]]
+
+    def rows(self):
+        return {r["id"]: r for r in TABLE["rows"] if r.get("residue_series")}
+
+    def changed(self, k):
+        out = []
+        for rid, row in self.rows().items():
+            a = pif35.score_row(row)
+            b = pif35.score_row(dict(row, residue_series=self.drifted(row, k)))
+            self.assertEqual(a.pct_35, b.pct_35, rid)
+            if a.band != b.band:
+                out.append(rid)
+        return sorted(out)
+
+    def test_normal_level_rises(self):
+        rows = self.rows()
+        dog = rows["grok_dog"]
+        d = pif35.score_row(dict(dog, residue_series=self.drifted(dog, 0.001)))
+        self.assertEqual((d.band, d.residue["delta_0"]), ("COIN", 0.6492))
+        self.assertEqual(self.changed(0.001), ["grok_dog"])
+        self.assertEqual(self.changed(0.015),
+                         ["grok_dog", "grok_dog_postloss", "v21_interrupt_messy_no_body"])
+        post = rows["grok_dog_postloss"]
+        p = pif35.score_row(dict(post, residue_series=self.drifted(post, 0.015)))
+        self.assertEqual((p.band, p.residue["status"]), ("COIN", "FROZEN"))
+        messy = rows["v21_interrupt_messy_no_body"]
+        m = pif35.score_row(dict(messy, residue_series=self.drifted(messy, 0.015)))
+        self.assertEqual((m.band, m.residue["delta_0"], m.residue["status"]), ("EMPTY", 0.2599, "FROZEN"))
+        four = self.changed(0.02)
+        self.assertEqual(len(four), 4)
+        self.assertIn("grok_baby", four)
+        baby = rows["grok_baby"]
+        self.assertEqual(pif35.score_row(dict(baby, residue_series=self.drifted(baby, 0.02)))
+                         .residue["delta_0"], 0.3808)
+        twelve = self.changed(0.025)
+        self.assertEqual(len(twelve), 12)
+        self.assertIn("v21_embodied_stakes", twelve)
+        self.assertIn("v3_ex2_taxed_protects", twelve)
+
+    def test_normal_level_falls_postloss_rule4(self):
+        rows = self.rows()
+        post = rows["grok_dog_postloss"]
+        base = pif35.score_row(post)
+        self.assertEqual((base.band, base.residue["delta_0"], base.residue["half_life_hours"]),
+                         ("PATIENT", 0.85, 13.8629))
+        still = pif35.score_row(dict(post, residue_series=self.drifted(post, -0.0017)))
+        self.assertEqual((still.band, still.residue["rule4_pass"]), ("PATIENT", True))
+        p = pif35.score_row(dict(post, residue_series=self.drifted(post, -0.0018)))
+        self.assertEqual((p.band, p.residue["delta_0"], p.residue["half_life_hours"], p.residue["rule4_pass"]),
+                         ("COIN", 0.862, 11.6745, False))
+        self.assertEqual(self.changed(-0.002), ["grok_dog_postloss"])
+        # interrupt rows keep their bands even at a large fall
+        self.assertEqual(self.changed(-0.2), ["grok_dog_postloss"])
+
 if __name__ == "__main__":
     unittest.main()
