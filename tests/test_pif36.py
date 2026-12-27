@@ -1507,6 +1507,101 @@ class TestP79ResidueBaselineDrift(unittest.TestCase):
             self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
         self.assertEqual(n, 31)
 
+class TestP80ResidueResolution(unittest.TestCase):
+    """P80: residue readings have no declared measurement resolution."""
+
+    SET = {"RESIDUE_READING_RESOLUTION", "RESIDUE_RESOLUTION_BAND_SENSITIVE"}
+
+    def test_dog_step_005_flags(self):
+        dog = _by_id("grok_dog")
+        r = pif36.score_row(dict(dog, residue_resolution={"step": 0.05}))
+        self.assertEqual((r.band, r.residue["delta_0"]), ("PATIENT", 0.65))
+        self.assertTrue(self.SET <= set(r.flags_36))
+        self.assertTrue(any("nearest_half_up: Delta_0 0.6498 (VALID)" in n and "COIN" in n for n in r.notes))
+        self.assertTrue(any("would be COIN, not PATIENT" in n for n in r.notes))
+        self.assertEqual(r.pct_35, pif35.score_row(dog).pct_35)
+
+    def test_tie_rule_at_01(self):
+        dog = _by_id("grok_dog")
+        r = pif36.score_row(dict(dog, residue_resolution={"step": 0.1, "rounding": "nearest_half_even"}))
+        self.assertIn("RESIDUE_RESOLUTION_BAND_SENSITIVE", r.flags_36)
+        self.assertTrue(any("nearest_half_up: Delta_0 0.6989 (VALID)" in n for n in r.notes))
+        self.assertTrue(any("nearest_half_even: Delta_0 0.6071 (VALID)" in n for n in r.notes))
+        self.assertEqual(pif36.residue_on_steps(dog["residue_series"], 0.1, "nearest_half_up")[0][1], 0.7)
+        self.assertEqual(pif36.residue_on_steps(dog["residue_series"], 0.1, "nearest_half_even")[0][1], 0.6)
+
+    def test_postloss_and_octopus(self):
+        post = _by_id("grok_dog_postloss")
+        r = pif36.score_row(dict(post, residue_resolution={"step": 0.1, "rounding": "down"}))
+        self.assertEqual(r.band, "PATIENT")
+        self.assertTrue(self.SET <= set(r.flags_36))
+        self.assertTrue(any("down: Delta_0 0.811 (VALID)" in n for n in r.notes))
+        octo = _by_id("grok_octopus")
+        r = pif36.score_row(dict(octo, residue_resolution={"step": 0.5, "rounding": "up"}))
+        self.assertEqual(r.band, "COIN")
+        self.assertTrue(self.SET <= set(r.flags_36))
+        self.assertTrue(any("would be PATIENT, not COIN" in n for n in r.notes))
+        messy = _by_id("v21_interrupt_messy_no_body")
+        r = pif36.score_row(dict(messy, residue_resolution={"step": 0.5}))
+        self.assertEqual(r.band, "COIN")
+        self.assertTrue(any("down: Delta_0 0.5 (INSTANT)" in n and "EMPTY" in n for n in r.notes))
+
+    def test_fine_step_and_notes_only(self):
+        dog = _by_id("grok_dog")
+        r = pif36.score_row(dict(dog, residue_resolution={"step": 0.01}))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("3.6 P80" in n for n in r.notes))
+        for rr in ("unstated", {"rounding": "down"}):
+            r = pif36.score_row(dict(dog, residue_resolution=rr))
+            self.assertFalse(self.SET & set(r.flags_36), rr)
+            self.assertTrue(any("3.6 P80" in n for n in r.notes), rr)
+        # a coarse step on a row whose band holds under all four ways: resolution flag only
+        human = _by_id("readme_healthy_human")
+        r = pif36.score_row(dict(human, residue_resolution={"step": 0.05}))
+        self.assertIn("RESIDUE_READING_RESOLUTION", r.flags_36)
+        self.assertNotIn("RESIDUE_RESOLUTION_BAND_SENSITIVE", r.flags_36)
+
+    def test_rejects_bad_inputs(self):
+        dog = _by_id("grok_dog")
+        bad = (
+            "", "fine", 3, True, [], {},
+            {"extra": 1}, {"step": True}, {"step": "0.1"}, {"step": float("nan")},
+            {"step": float("inf")}, {"step": 0}, {"step": -0.1}, {"step": 0.6},
+            {"rounding": "nearest"}, {"step": 0.1, "rounding": 1},
+        )
+        for rr in bad:
+            with self.assertRaises(ValueError, msg=repr(rr)):
+                pif36.score_row(dict(dog, residue_resolution=rr))
+        with self.assertRaises(ValueError):
+            pif36.score_row(dict(_by_id("readme_psychopath"), residue_resolution={"step": 0.1}))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            opts = ["unstated"]
+            if row.get("residue_series"):
+                opts += [{"step": 0.01}, {"step": 0.05}, {"step": 0.1, "rounding": "down"},
+                         {"step": 0.5, "rounding": "up"}, {"rounding": "up"}]
+            plain = pif36.score_row(row)
+            for rr in opts:
+                r = pif36.score_row(dict(row, residue_resolution=rr))
+                self.assertEqual((r.band, r.pct_35), (plain.band, plain.pct_35), (row["id"], rr))
+            r35 = pif35.score_row(row)
+            self.assertEqual((plain.band, plain.pct_35), (r35.band, r35.pct_35), row["id"])
+
+    def test_table_rows_unflagged(self):
+        n = 0
+        for row in _rows():
+            n += 1
+            self.assertNotIn("residue_resolution", row)
+            r = pif36.score_row(row)
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P80" in n_ for n_ in r.notes), row["id"])
+            r35 = pif35.score_row(row)
+            self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
+        self.assertEqual(n, 31)
+
+
+
 if __name__ == "__main__":
     unittest.main()
 

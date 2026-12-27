@@ -4063,6 +4063,111 @@ def check_residue_baseline_drift(bd, series, result, alt_results=None) -> Tuple[
 
 
 # ---------------------------------------------------------------------------
+# P80: Residue readings have no declared measurement resolution
+# ---------------------------------------------------------------------------
+# A residue reading is written down as a number in 0..1, but the measure behind it has
+# a resolution (decimals, a percentage, a 0-10 rating, a few-level behaviour code), and
+# readings are put on those steps by rounding to the nearest step, down, or up. 3.5
+# accepts any real number in 0..1 and never records the step size or the rounding.
+# Checked Dec 26 2026 (pif35.py, species-table rows with residue_series put on steps):
+#   * nearest (half up): 0.05 steps drop grok_dog 0.65 -> 0.6498 PATIENT -> COIN;
+#     0.5 steps also grok_baby 0.7 -> 0.5894. 0.1 steps: half up keeps the dog PATIENT
+#     (0.6989), half even drops it (0.6071).
+#   * down: 0.02 steps drop grok_dog -> 0.6415; 0.1 steps also grok_dog_postloss
+#     (Rule 4 fails); 0.2 steps also grok_baby; 0.5 steps 12 rows, all 11 PATIENT rows
+#     -> COIN and v21_interrupt_messy_no_body COIN -> EMPTY.
+#   * up: 0.05 steps drop grok_dog -> 0.6497; 0.5 steps lift grok_octopus
+#     0.55 -> 0.7722 COIN -> PATIENT.
+#   * 0.01 steps change no band. Percentages never move.
+# Optional row key "residue_resolution": "unstated" (note only) or a non-empty mapping
+#   {"step": 0 < step <= 0.5, "rounding": "nearest_half_up" | "nearest_half_even" |
+#    "down" | "up" | "unstated"}   (both optional)
+#   step >= 0.02 (finest step that moves a table row)          -> RESIDUE_READING_RESOLUTION
+#   series put on the steps in any of the four ways bands differently
+#                                                              -> RESIDUE_RESOLUTION_BAND_SENSITIVE
+# Flag only: the row is scored on residue_series as given. No species-table row has the key.
+RESIDUE_RESOLUTION_KEYS = ("step", "rounding")
+RESIDUE_RESOLUTION_ROUNDINGS = ("nearest_half_up", "nearest_half_even", "down", "up", "unstated")
+RESIDUE_RESOLUTION_MAX_STEP = 0.5
+RESIDUE_RESOLUTION_COARSE_STEP = 0.02
+RESIDUE_RESOLUTION_MODES = (("nearest_half_up", "ROUND_HALF_UP"), ("nearest_half_even", "ROUND_HALF_EVEN"),
+                            ("down", "ROUND_FLOOR"), ("up", "ROUND_CEILING"))
+
+
+def residue_on_steps(series, step: float, mode: str):
+    """P80: put every residue reading on steps of `step` by `mode` (one of the four
+    RESIDUE_RESOLUTION_MODES names). Uses decimal arithmetic so exact halves follow
+    the named tie rule."""
+    from decimal import Decimal
+    import decimal
+    rounding = dict(RESIDUE_RESOLUTION_MODES)[mode]
+    st = Decimal(repr(float(step)))
+    out = []
+    for t, y in series:
+        q = (Decimal(repr(float(y))) / st).quantize(Decimal(1), rounding=getattr(decimal, rounding))
+        out.append([float(t), float(q * st)])
+    return out
+
+
+def _check_residue_resolution(rr, series):
+    """Validate a residue_resolution value; return None for "unstated",
+    else (step|None, rounding)."""
+    if rr == "unstated":
+        return None
+    if not isinstance(rr, dict) or not rr or not set(rr) <= set(RESIDUE_RESOLUTION_KEYS):
+        raise ValueError("residue_resolution must be 'unstated' or a non-empty {'step': number, "
+                         f"'rounding': ...}} (both optional), got {rr!r}")
+    if not series:
+        raise ValueError("residue_resolution was given but the row has no residue_series")
+    step = rr.get("step")
+    if step is not None:
+        if isinstance(step, bool) or not isinstance(step, (int, float)) or not math.isfinite(float(step)):
+            raise ValueError(f"residue_resolution step must be a finite number, got {step!r}")
+        step = float(step)
+        if not 0.0 < step <= RESIDUE_RESOLUTION_MAX_STEP:
+            raise ValueError(f"residue_resolution step must be > 0 and <= {RESIDUE_RESOLUTION_MAX_STEP}, got {step}")
+    rounding = rr.get("rounding", "unstated")
+    if rounding not in RESIDUE_RESOLUTION_ROUNDINGS:
+        raise ValueError(f"residue_resolution rounding must be one of {RESIDUE_RESOLUTION_ROUNDINGS}, got {rounding!r}")
+    return step, rounding
+
+
+def check_residue_resolution(rr, series, result, alt_results=None) -> Tuple[List[str], List[str]]:
+    """P80: return (flags, notes) on the measurement resolution of residue readings.
+
+    alt_results maps each mode name (nearest_half_up, nearest_half_even, down, up) to
+    the row scored with its series put on the declared steps that way."""
+    if rr is None:
+        return [], []
+    c = _check_residue_resolution(rr, series)
+    if c is None:
+        return [], ["3.6 P80: residue measurement resolution unstated; readings put on the steps of a "
+                    "coarser measure can move the band."]
+    step, rounding = c
+    if step is None:
+        return [], [f"3.6 P80: residue step size unstated (rounding {rounding}); readings put on the steps "
+                    "of a coarser measure can move the band."]
+    flags: List[str] = []
+    if step >= RESIDUE_RESOLUTION_COARSE_STEP - 1e-12:
+        flags.append("RESIDUE_READING_RESOLUTION")
+
+    def desc(res):
+        r_ = res.residue or {}
+        return (f"Delta_0 {r_.get('delta_0')} ({r_.get('status')}), half-life "
+                f"{r_.get('half_life_hours')} h, {res.band}")
+
+    alt_results = alt_results or {}
+    notes = [f"3.6 P80: residue step {step:g}, rounding {rounding}; as recorded: {desc(result)}. "
+             + "; ".join(f"{n}: {desc(res)}" for n, res in alt_results.items()) + "."]
+    other = sorted({res.band for res in alt_results.values() if res.band != result.band})
+    if other:
+        flags.append("RESIDUE_RESOLUTION_BAND_SENSITIVE")
+        notes.append(f"3.6 P80: put on the declared steps the band would be {' / '.join(other)}, "
+                     f"not {result.band}.")
+    return flags, notes
+
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -4330,7 +4435,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
     residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68),
-    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76), residue_reading_window (P77), residue_reading_trials (P78), residue_baseline_drift (P79). P50 reads the existing
+    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76), residue_reading_window (P77), residue_reading_trials (P78), residue_baseline_drift (P79), residue_resolution (P80). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -4746,6 +4851,20 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(bdflags)
     r.flags.extend(bdflags)
     r.notes.extend(bdnotes)
+    rres = row.get("residue_resolution")
+    rr_res = {}
+    if rres is not None:
+        rc = _check_residue_resolution(rres, kw["residue_series"])
+        if rc is not None and rc[0] is not None:
+            for mode, _ in RESIDUE_RESOLUTION_MODES:
+                rr_res[mode] = pif35.score(kw["bricks"], kw["cost_ratio"], kw["protects_continuity"],
+                                           kw["costable_self"], kw["interrupt_evidence"],
+                                           residue_on_steps(kw["residue_series"], rc[0], mode),
+                                           kw["residue_context"])
+    rrflags, rrnotes = check_residue_resolution(rres, kw["residue_series"], r, rr_res)
+    r.flags_36.extend(rrflags)
+    r.flags.extend(rrflags)
+    r.notes.extend(rrnotes)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None
