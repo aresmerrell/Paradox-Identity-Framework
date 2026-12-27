@@ -1235,5 +1235,81 @@ class TestResidueBaselineDriftPinned(unittest.TestCase):
         # interrupt rows keep their bands even at a large fall
         self.assertEqual(self.changed(-0.2), ["grok_dog_postloss"])
 
+
+class TestResidueResolutionPinned(unittest.TestCase):
+    """3.5 behaviour pinned (P80): residue readings have no declared measurement
+    resolution, so putting every reading on the steps of a coarser measure (nearest,
+    down or up) can move the band."""
+
+    @staticmethod
+    def on_steps(row, step, mode):
+        from decimal import Decimal, ROUND_HALF_UP, ROUND_HALF_EVEN, ROUND_FLOOR, ROUND_CEILING
+        modes = {"half_up": ROUND_HALF_UP, "half_even": ROUND_HALF_EVEN,
+                 "down": ROUND_FLOOR, "up": ROUND_CEILING}
+        out = []
+        for t, y in row["residue_series"]:
+            d = Decimal(repr(y)) / Decimal(repr(step))
+            out.append([t, float(d.quantize(Decimal(1), rounding=modes[mode]) * Decimal(repr(step)))])
+        return out
+
+    def rows(self):
+        return {r["id"]: r for r in TABLE["rows"] if r.get("residue_series")}
+
+    def changed(self, step, mode):
+        out = []
+        for rid, row in self.rows().items():
+            a = pif35.score_row(row)
+            b = pif35.score_row(dict(row, residue_series=self.on_steps(row, step, mode)))
+            self.assertEqual(a.pct_35, b.pct_35, rid)
+            if a.band != b.band:
+                out.append(rid)
+        return sorted(out)
+
+    def fit(self, rid, step, mode):
+        row = self.rows()[rid]
+        r = pif35.score_row(dict(row, residue_series=self.on_steps(row, step, mode)))
+        return r.band, r.residue["delta_0"], r.residue["status"]
+
+    def test_nearest_step(self):
+        for mode in ("half_up", "half_even"):
+            self.assertEqual(self.changed(0.01, mode), [])
+            self.assertEqual(self.changed(0.05, mode), ["grok_dog"])
+            self.assertEqual(self.changed(0.25, mode), [])
+            self.assertEqual(self.changed(0.5, mode), ["grok_baby", "grok_dog"])
+        self.assertEqual(self.fit("grok_dog", 0.05, "half_up"), ("COIN", 0.6498, "VALID"))
+        self.assertEqual(self.fit("grok_baby", 0.5, "half_up"), ("COIN", 0.5894, "VALID"))
+        # 0.1 steps: the dog's 0.65 is exactly halfway, so the tie rule decides it
+        self.assertEqual(self.changed(0.1, "half_up"), [])
+        self.assertEqual(self.fit("grok_dog", 0.1, "half_up"), ("PATIENT", 0.6989, "VALID"))
+        self.assertEqual(self.changed(0.1, "half_even"), ["grok_dog"])
+        self.assertEqual(self.fit("grok_dog", 0.1, "half_even"), ("COIN", 0.6071, "VALID"))
+        self.assertEqual(self.changed(0.02, "half_up"), [])
+        self.assertEqual(self.changed(0.02, "half_even"), ["grok_dog"])
+
+    def test_rounded_down(self):
+        self.assertEqual(self.changed(0.01, "down"), [])
+        self.assertEqual(self.changed(0.02, "down"), ["grok_dog"])
+        self.assertEqual(self.fit("grok_dog", 0.02, "down"), ("COIN", 0.6415, "VALID"))
+        self.assertEqual(self.changed(0.1, "down"), ["grok_dog", "grok_dog_postloss"])
+        post = self.rows()["grok_dog_postloss"]
+        p = pif35.score_row(dict(post, residue_series=self.on_steps(post, 0.1, "down")))
+        self.assertEqual((p.residue["delta_0"], p.residue["half_life_hours"], p.residue["rule4_pass"]),
+                         (0.811, 10.9377, False))
+        self.assertEqual(self.changed(0.2, "down"), ["grok_baby", "grok_dog", "grok_dog_postloss"])
+        twelve = self.changed(0.5, "down")
+        self.assertEqual(len(twelve), 12)
+        self.assertEqual(self.fit("v21_interrupt_messy_no_body", 0.5, "down"), ("EMPTY", 0.5, "INSTANT"))
+        self.assertEqual(self.fit("v21_embodied_stakes", 0.5, "down"), ("COIN", 0.5, "INSTANT"))
+
+    def test_rounded_up(self):
+        self.assertEqual(self.changed(0.05, "up"), ["grok_dog"])
+        self.assertEqual(self.fit("grok_dog", 0.05, "up"), ("COIN", 0.6497, "VALID"))
+        self.assertEqual(self.changed(0.5, "up"), ["grok_octopus"])
+        self.assertEqual(self.fit("grok_octopus", 0.5, "up"), ("PATIENT", 0.7722, "VALID"))
+        # clean-reset rows turn from INSTANT to VALID, band unchanged
+        self.assertEqual(self.fit("readme_grok_baseline", 0.01, "up")[::2], ("EMPTY", "VALID"))
+
+
+
 if __name__ == "__main__":
     unittest.main()
