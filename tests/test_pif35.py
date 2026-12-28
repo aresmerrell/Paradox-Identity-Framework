@@ -1310,6 +1310,65 @@ class TestResidueResolutionPinned(unittest.TestCase):
         self.assertEqual(self.fit("readme_grok_baseline", 0.01, "up")[::2], ("EMPTY", "VALID"))
 
 
+class TestResidueCeilingPinned(unittest.TestCase):
+    """3.5 behaviour pinned (P81): a residue measure can hit its ceiling, so capping
+    every reading at that ceiling can move the band."""
+
+    @staticmethod
+    def capped(row, cap):
+        return [[t, min(y, cap)] for t, y in row["residue_series"]]
+
+    def rows(self):
+        return {r["id"]: r for r in TABLE["rows"] if r.get("residue_series")}
+
+    def changed(self, cap):
+        out = []
+        for rid, row in self.rows().items():
+            a = pif35.score_row(row)
+            b = pif35.score_row(dict(row, residue_series=self.capped(row, cap)))
+            self.assertEqual(a.pct_35, b.pct_35, rid)
+            if a.band != b.band:
+                out.append(rid)
+        return sorted(out)
+
+    def fit(self, rid, cap):
+        row = self.rows()[rid]
+        r = pif35.score_row(dict(row, residue_series=self.capped(row, cap)))
+        return r.band, r.residue["delta_0"], r.residue["half_life_hours"]
+
+    def test_ceiling_counts(self):
+        self.assertEqual(self.changed(0.65), [])
+        self.assertEqual(self.changed(0.6499), ["grok_dog"])
+        self.assertEqual(self.changed(0.64), ["grok_baby", "grok_dog"])
+        nine = self.changed(0.63)
+        self.assertEqual(len(nine), 9)
+        self.assertEqual(self.changed(0.6), nine)
+        self.assertNotIn("grok_dog_postloss", nine)
+        eleven = self.changed(0.55)
+        self.assertEqual(len(eleven), 11)
+        self.assertIn("grok_dog_postloss", eleven)
+        self.assertIn("v3_ex2_taxed_protects", eleven)
+        twelve = self.changed(0.33)
+        self.assertEqual(len(twelve), 12)
+        self.assertIn("v21_interrupt_messy_no_body", twelve)
+
+    def test_ceiling_values(self):
+        self.assertEqual(self.fit("grok_dog", 0.6499), ("COIN", 0.6499, 1.1555))
+        self.assertEqual(self.fit("grok_dog", 0.645), ("COIN", 0.6453, 1.1643))
+        self.assertEqual(self.fit("grok_baby", 0.64), ("COIN", 0.6465, 1.5218))
+        self.assertEqual(self.fit("readme_healthy_human", 0.63), ("COIN", 0.6457, 1.4618))
+        self.assertEqual(self.fit("grok_dog", 0.6), ("COIN", 0.6036, 1.2518))
+        # post-loss stays PATIENT at 0.6: the fit projects Delta_0 above the ceiling
+        self.assertEqual(self.fit("grok_dog_postloss", 0.6), ("PATIENT", 0.6501, 19.0872))
+        self.assertEqual(self.fit("grok_dog_postloss", 0.55), ("COIN", 0.5979, 20.3579))
+        self.assertEqual(self.fit("v3_ex2_taxed_protects", 0.55), ("COIN", 0.6091, 2.6134))
+        messy = self.rows()["v21_interrupt_messy_no_body"]
+        m = pif35.score_row(dict(messy, residue_series=self.capped(messy, 0.33)))
+        self.assertEqual((m.band, m.residue["delta_0"]), ("EMPTY", 0.3496))
+        # a ceiling at or above every reading changes nothing
+        dog = self.rows()["grok_dog"]
+        self.assertEqual(pif35.score_row(dict(dog, residue_series=self.capped(dog, 0.65))).residue["delta_0"], 0.65)
+
 
 if __name__ == "__main__":
     unittest.main()
