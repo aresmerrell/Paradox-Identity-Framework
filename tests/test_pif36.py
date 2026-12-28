@@ -1600,6 +1600,87 @@ class TestP80ResidueResolution(unittest.TestCase):
             self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
         self.assertEqual(n, 31)
 
+class TestP81ResidueCeiling(unittest.TestCase):
+    """P81: a residue measure can hit its ceiling, and 3.5 never records whether a reading was capped."""
+
+    SET = {"RESIDUE_READING_AT_CEILING", "RESIDUE_CEILING_BAND_SENSITIVE"}
+
+    @staticmethod
+    def capped(row, cap):
+        return [[t, min(y, cap)] for t, y in row["residue_series"]]
+
+    def test_dog_reading_at_ceiling(self):
+        dog = _by_id("grok_dog")
+        r = pif36.score_row(dict(dog, residue_ceiling={"ceiling": 0.65}))
+        self.assertEqual((r.band, r.residue["delta_0"]), ("PATIENT", 0.65))
+        self.assertIn("RESIDUE_READING_AT_CEILING", r.flags_36)
+        self.assertNotIn("RESIDUE_CEILING_BAND_SENSITIVE", r.flags_36)
+        self.assertTrue(any("readings at the ceiling: 0 h: 0.65" in n for n in r.notes))
+        self.assertEqual(r.pct_35, pif35.score_row(dog).pct_35)
+
+    def test_capped_rows_band_sensitive(self):
+        for rid, cap, band, d0 in (("grok_baby", 0.64, "COIN", 0.6465),
+                                   ("grok_octopus", 0.5, "COIN", 0.5017),
+                                   ("v21_interrupt_messy_no_body", 0.33, "EMPTY", 0.3496)):
+            row = _by_id(rid)
+            r = pif36.score_row(dict(row, residue_series=self.capped(row, cap),
+                                     residue_ceiling={"ceiling": cap}))
+            self.assertEqual((r.band, r.residue["delta_0"]), (band, d0), rid)
+            self.assertTrue(self.SET <= set(r.flags_36), rid)
+            self.assertTrue(any("saturation can only lower a band" in n for n in r.notes), rid)
+            self.assertEqual(pif35.score_row(dict(row, residue_series=self.capped(row, cap))).band, band)
+
+    def test_ceiling_not_reached_and_notes_only(self):
+        dog = _by_id("grok_dog")
+        r = pif36.score_row(dict(dog, residue_ceiling={"ceiling": 1}))
+        self.assertFalse(self.SET & set(r.flags_36))
+        self.assertTrue(any("readings at the ceiling: none" in n for n in r.notes))
+        for rc in ("unstated", {"capped": "unstated"}, {"capped": False}):
+            r = pif36.score_row(dict(dog, residue_ceiling=rc))
+            self.assertFalse(self.SET & set(r.flags_36), rc)
+            self.assertTrue(any("3.6 P81" in n for n in r.notes), rc)
+        r = pif36.score_row(dict(dog, residue_ceiling={"capped": True}))
+        self.assertIn("RESIDUE_READING_AT_CEILING", r.flags_36)
+        self.assertNotIn("RESIDUE_CEILING_BAND_SENSITIVE", r.flags_36)
+
+    def test_rejects_bad_inputs(self):
+        dog = _by_id("grok_dog")
+        bad = (
+            "", "low", 3, True, [], {},
+            {"extra": 1}, {"ceiling": True}, {"ceiling": "0.7"}, {"ceiling": float("nan")},
+            {"ceiling": float("inf")}, {"ceiling": 0}, {"ceiling": -0.1}, {"ceiling": 1.1},
+            {"ceiling": 0.6}, {"capped": "yes"}, {"capped": 1},
+        )
+        for rc in bad:
+            with self.assertRaises(ValueError, msg=repr(rc)):
+                pif36.score_row(dict(dog, residue_ceiling=rc))
+        with self.assertRaises(ValueError):
+            pif36.score_row(dict(_by_id("readme_psychopath"), residue_ceiling={"ceiling": 0.9}))
+
+    def test_band_never_changes(self):
+        for row in _rows():
+            opts = ["unstated"]
+            if row.get("residue_series"):
+                top = max(y for _, y in row["residue_series"])
+                opts += [{"ceiling": 1}, {"ceiling": max(top, 0.01)}, {"capped": True}, {"capped": False}]
+            plain = pif36.score_row(row)
+            for rc in opts:
+                r = pif36.score_row(dict(row, residue_ceiling=rc))
+                self.assertEqual((r.band, r.pct_35), (plain.band, plain.pct_35), (row["id"], rc))
+            r35 = pif35.score_row(row)
+            self.assertEqual((plain.band, plain.pct_35), (r35.band, r35.pct_35), row["id"])
+
+    def test_table_rows_unflagged(self):
+        n = 0
+        for row in _rows():
+            n += 1
+            self.assertNotIn("residue_ceiling", row)
+            r = pif36.score_row(row)
+            self.assertFalse(self.SET & set(r.flags_36), row["id"])
+            self.assertFalse(any("3.6 P81" in n_ for n_ in r.notes), row["id"])
+            r35 = pif35.score_row(row)
+            self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
+        self.assertEqual(n, 31)
 
 
 if __name__ == "__main__":

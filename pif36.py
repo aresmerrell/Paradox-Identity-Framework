@@ -4168,6 +4168,86 @@ def check_residue_resolution(rr, series, result, alt_results=None) -> Tuple[List
 
 
 # ---------------------------------------------------------------------------
+# P81: A residue measure can hit its ceiling, and 3.5 never records whether a reading was capped
+# ---------------------------------------------------------------------------
+# Many residue measures top out below 1 (a behaviour already at its maximum, a sensor at
+# full scale, a top rating level scored below 1). Readings above the ceiling all read the
+# ceiling, so the early, largest readings are flattened: fitted Delta_0 falls and the
+# half-life grows. 3.5 takes the series as given and never records the ceiling.
+# Checked Dec 27 2026 (pif35.py, species-table rows with residue_series capped):
+#   * any ceiling below 0.65 drops grok_dog 0.65 -> 0.6499 PATIENT -> COIN;
+#   * ceiling 0.64 also grok_baby 0.7 -> 0.6465; 0.63 changes 9 rows (also the seven
+#     0.8 PATIENT rows -> 0.6457); 0.55 changes 11 (also grok_dog_postloss -> 0.5979 and
+#     v3_ex2_taxed_protects -> 0.6091); 0.33 changes 12 (also
+#     v21_interrupt_messy_no_body 0.5 -> 0.3496 COIN -> EMPTY).
+#   * saturation can only lower readings, so it can only push a band down.
+# Optional row key "residue_ceiling": "unstated" (note only) or a non-empty mapping
+#   {"ceiling": 0 < ceiling <= 1, "capped": true | false | "unstated"}   (both optional)
+#   a reading at or above the declared ceiling, or capped true   -> RESIDUE_READING_AT_CEILING
+#   that, and the band is not PATIENT                           -> RESIDUE_CEILING_BAND_SENSITIVE
+# Flag only: the row is scored on residue_series as given. No species-table row has the key.
+RESIDUE_CEILING_KEYS = ("ceiling", "capped")
+RESIDUE_CEILING_TOL = 1e-9
+
+
+def _check_residue_ceiling(rc, series):
+    """Validate a residue_ceiling value; return None for "unstated",
+    else (ceiling|None, capped)."""
+    if rc == "unstated":
+        return None
+    if not isinstance(rc, dict) or not rc or not set(rc) <= set(RESIDUE_CEILING_KEYS):
+        raise ValueError("residue_ceiling must be 'unstated' or a non-empty {'ceiling': number, "
+                         f"'capped': true | false | 'unstated'}} (both optional), got {rc!r}")
+    if not series:
+        raise ValueError("residue_ceiling was given but the row has no residue_series")
+    ceiling = rc.get("ceiling")
+    if ceiling is not None:
+        if isinstance(ceiling, bool) or not isinstance(ceiling, (int, float)) or not math.isfinite(float(ceiling)):
+            raise ValueError(f"residue_ceiling ceiling must be a finite number, got {ceiling!r}")
+        ceiling = float(ceiling)
+        if not 0.0 < ceiling <= 1.0:
+            raise ValueError(f"residue_ceiling ceiling must be > 0 and <= 1, got {ceiling}")
+        for t, y in series:
+            if float(y) > ceiling + RESIDUE_CEILING_TOL:
+                raise ValueError(f"residue reading {y} at {t} h is above the declared ceiling {ceiling}")
+    capped = rc.get("capped", "unstated")
+    if not (isinstance(capped, bool) or capped == "unstated"):
+        raise ValueError(f"residue_ceiling capped must be true, false or 'unstated', got {capped!r}")
+    return ceiling, capped
+
+
+def check_residue_ceiling(rc, series, result) -> Tuple[List[str], List[str]]:
+    """P81: return (flags, notes) on the ceiling of the residue measure."""
+    if rc is None:
+        return [], []
+    c = _check_residue_ceiling(rc, series)
+    if c is None:
+        return [], ["3.6 P81: residue measure ceiling unstated; a reading capped at the ceiling "
+                    "understates the mark and can lower the band."]
+    ceiling, capped = c
+    if ceiling is None and capped == "unstated":
+        return [], ["3.6 P81: residue measure ceiling and capping unstated; a reading capped at the "
+                    "ceiling understates the mark and can lower the band."]
+    at = []
+    if ceiling is not None:
+        at = [(float(t), float(y)) for t, y in series if float(y) >= ceiling - RESIDUE_CEILING_TOL]
+    r_ = result.residue or {}
+    ceil_txt = "unstated" if ceiling is None else f"{ceiling:g}"
+    at_txt = ", ".join(f"{t:g} h: {y:g}" for t, y in at) if at else "none"
+    notes = [f"3.6 P81: residue ceiling {ceil_txt}, capped {capped}; readings at the ceiling: {at_txt}; "
+             f"as recorded: Delta_0 {r_.get('delta_0')} ({r_.get('status')}), half-life "
+             f"{r_.get('half_life_hours')} h, {result.band}."]
+    flags: List[str] = []
+    if at or capped is True:
+        flags.append("RESIDUE_READING_AT_CEILING")
+        if result.band != "PATIENT":
+            flags.append("RESIDUE_CEILING_BAND_SENSITIVE")
+            notes.append("3.6 P81: a reading is at the ceiling, so the true mark may be larger; "
+                         f"saturation can only lower a band, and this row is {result.band}.")
+    return flags, notes
+
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -4435,7 +4515,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
     residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68),
-    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76), residue_reading_window (P77), residue_reading_trials (P78), residue_baseline_drift (P79), residue_resolution (P80). P50 reads the existing
+    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76), residue_reading_window (P77), residue_reading_trials (P78), residue_baseline_drift (P79), residue_resolution (P80), residue_ceiling (P81). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -4865,6 +4945,13 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(rrflags)
     r.flags.extend(rrflags)
     r.notes.extend(rrnotes)
+    rceil = row.get("residue_ceiling")
+    if rceil is not None:
+        _check_residue_ceiling(rceil, kw["residue_series"])
+    rcflags, rcnotes = check_residue_ceiling(rceil, kw["residue_series"], r)
+    r.flags_36.extend(rcflags)
+    r.flags.extend(rcflags)
+    r.notes.extend(rcnotes)
     cbasis = row.get("costable_basis")
     b1 = float(kw["bricks"][0])
     flipped_cs = None
