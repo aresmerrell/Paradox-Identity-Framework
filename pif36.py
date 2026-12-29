@@ -4250,6 +4250,105 @@ def check_residue_ceiling(rc, series, result) -> Tuple[List[str], List[str]]:
 
 
 # ---------------------------------------------------------------------------
+# P82: The README's AI Self-Scoring Rule is not recorded or checked for bricks
+# ---------------------------------------------------------------------------
+# Optional row key "brick_scorer": "unstated" or
+#   {"by": "external" | "self" | "unstated",
+#    "internal_only": {"3": value, ...}}   (optional)
+# internal_only lists each brick (v2.0 number, as text) that was given credit on an
+# internal claim, mapped to the value supported by externally verifiable evidence
+# (no higher than the row's own value). An empty mapping declares that every brick
+# rests on externally verifiable evidence.
+#   self, and no internal_only mapping                         -> SELF_SCORED_BRICKS_UNVERIFIED
+#   self, and some brick is above its externally supported value -> SELF_SCORED_INTERNAL_BRICKS
+#   that, and scoring on the externally supported values bands differently
+#                                                              -> SELF_SCORED_BRICKS_BAND_SENSITIVE
+# Flag only: the row is scored on its own bricks as given. No species-table row has the key.
+BRICK_SCORER_VALUES = ("external", "self", "unstated")
+
+
+def _check_brick_scorer(bs, bricks):
+    """Validate a brick_scorer value; return None for an unstated whole record,
+    else (by, internal_only or None) with integer brick numbers."""
+    if isinstance(bs, str) and bs == "unstated":
+        return None
+    if not isinstance(bs, dict) or "by" not in bs or not set(bs) <= {"by", "internal_only"}:
+        raise ValueError("brick_scorer must be 'unstated' or {'by': 'external' | 'self' | 'unstated', "
+                         f"'internal_only': {{brick number: value}} (optional)}}, got {bs!r}")
+    by = bs["by"]
+    if not isinstance(by, str) or by not in BRICK_SCORER_VALUES:
+        raise ValueError(f"brick_scorer by must be one of {BRICK_SCORER_VALUES}, got {by!r}")
+    if "internal_only" not in bs:
+        return by, None
+    items = bs["internal_only"]
+    if not isinstance(items, dict):
+        raise ValueError(f"brick_scorer internal_only must be a mapping of brick numbers to values, got {items!r}")
+    out = {}
+    for k, v in items.items():
+        if not isinstance(k, str) or k not in [str(i) for i in range(1, 21)]:
+            raise ValueError(f"brick_scorer internal_only brick must be text '1' to '20', got {k!r}")
+        n = int(k)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.0 <= float(v) <= 1.0:
+            raise ValueError(f"brick_scorer internal_only brick {n} must be a finite number in 0..1, got {v!r}")
+        if float(v) > float(bricks[n - 1]):
+            raise ValueError(f"brick_scorer internal_only brick {n}: externally supported value {v} is above "
+                             f"the row's value {bricks[n - 1]}")
+        out[n] = float(v)
+    return by, out
+
+
+def _brick_scorer_alternatives(internal, kw):
+    primary = list(kw["bricks"])
+    for n, v in internal.items():
+        primary[n - 1] = v
+    alt = dict(kw, bricks=primary)
+    rb = kw.get("bricks_rater_b")
+    if rb is not None:
+        second = list(rb)
+        for n, v in internal.items():
+            second[n - 1] = min(float(second[n - 1]), v)
+        alt["bricks_rater_b"] = second
+    return alt
+
+
+def check_brick_scorer(bs, bricks, result, alt_result=None) -> Tuple[List[str], List[str]]:
+    """P82: return (flags, notes) on who scored the bricks and what the self-score rested on."""
+    if bs is None:
+        return [], []
+    c = _check_brick_scorer(bs, bricks)
+    if c is None or c[0] == "unstated":
+        return [], ["3.6 P82: who scored the bricks is unstated; when an AI scores itself, the README's "
+                    "AI Self-Scoring Rule allows only externally verifiable evidence."]
+    by, internal = c
+    if by == "external":
+        if internal:
+            listed = ", ".join(str(n) for n in sorted(internal))
+            return [], [f"3.6 P82: bricks scored by an outside rater, who listed internal claims for bricks {listed}; "
+                        "the README's AI Self-Scoring Rule applies to a system scoring itself."]
+        return [], ["3.6 P82: bricks scored by an outside rater."]
+    if internal is None:
+        return ["SELF_SCORED_BRICKS_UNVERIFIED"], [
+            "3.6 P82: the system scored its own bricks and the record does not say whether every brick rests on "
+            "externally verifiable evidence (README: AI Self-Scoring Rule)."]
+    raised = [n for n in sorted(internal) if float(bricks[n - 1]) > internal[n]]
+    if not raised:
+        return [], ["3.6 P82: self-scored bricks; every recorded brick value is externally supported."]
+    if alt_result is None:
+        raise ValueError("check_brick_scorer needs alt_result for self-scored internal brick credit")
+    per = ", ".join(f"{n}: {float(bricks[n - 1]):g} -> {internal[n]:g}" for n in raised)
+    flags = ["SELF_SCORED_INTERNAL_BRICKS"]
+    notes = [f"3.6 P82: self-scored bricks include credit from internal claims (brick {per}); "
+             f"as recorded {result.band} {result.pct_35}%, on externally supported values only "
+             f"{alt_result.band} {alt_result.pct_35}%. The README's AI Self-Scoring Rule gives no credit "
+             "for internal claims."]
+    if alt_result.band != result.band:
+        flags.append("SELF_SCORED_BRICKS_BAND_SENSITIVE")
+        notes.append(f"3.6 P82: without the internal-claim credit the band would be {alt_result.band}, "
+                     f"not {result.band}.")
+    return flags, notes
+
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -4517,7 +4616,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
     residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68),
-    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76), residue_reading_window (P77), residue_reading_trials (P78), residue_baseline_drift (P79), residue_resolution (P80), residue_ceiling (P81). P50 reads the existing
+    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76), residue_reading_window (P77), residue_reading_trials (P78), residue_baseline_drift (P79), residue_resolution (P80), residue_ceiling (P81), brick_scorer (P82). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -4985,6 +5084,17 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(rrflags)
     r.flags.extend(rrflags)
     r.notes.extend(rrnotes)
+    bs = row.get("brick_scorer")
+    bs_alt = None
+    if bs is not None:
+        bc = _check_brick_scorer(bs, kw["bricks"])
+        if bc is not None and bc[0] == "self" and bc[1]:
+            if any(float(kw["bricks"][n - 1]) > v for n, v in bc[1].items()):
+                bs_alt = score(**_brick_scorer_alternatives(bc[1], kw))
+    bsflags, bsnotes = check_brick_scorer(bs, kw["bricks"], r, bs_alt)
+    r.flags_36.extend(bsflags)
+    r.flags.extend(bsflags)
+    r.notes.extend(bsnotes)
     return r
 
 

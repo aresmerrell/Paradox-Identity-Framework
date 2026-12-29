@@ -4648,3 +4648,86 @@ class TestP78ResidueReadingTrials(unittest.TestCase):
             r35 = pif35.score_row(row)
             self.assertEqual((r.band, r.pct_35), (r35.band, r35.pct_35), row["id"])
         self.assertEqual(n, 31)
+
+
+class TestP82BrickScorer(unittest.TestCase):
+    """P82: the README's AI Self-Scoring Rule for bricks (flag only)."""
+
+    SET = {"SELF_SCORED_BRICKS_UNVERIFIED", "SELF_SCORED_INTERNAL_BRICKS",
+           "SELF_SCORED_BRICKS_BAND_SENSITIVE"}
+
+    def flags(self, r):
+        self.assertTrue(self.SET & set(r.flags_36) == self.SET & set(r.flags))
+        return self.SET & set(r.flags_36)
+
+    def test_self_score_band_sensitive(self):
+        row = _by_id("v21_embodied_stakes")
+        r = pif36.score_row(dict(row, brick_scorer={"by": "self", "internal_only": {"3": 0.0, "5": 0.0}}))
+        self.assertEqual(self.flags(r), {"SELF_SCORED_INTERNAL_BRICKS", "SELF_SCORED_BRICKS_BAND_SENSITIVE"})
+        self.assertEqual((r.band, r.pct_35), ("PATIENT", 58.5))
+        self.assertTrue(any("3.6 P82" in n and "COIN 35.1%" in n for n in r.notes), r.notes)
+
+    def test_self_score_same_band(self):
+        row = _by_id("grok_dog")
+        r = pif36.score_row(dict(row, brick_scorer={"by": "self", "internal_only": {"3": 0.0, "20": 0.0}}))
+        self.assertEqual(self.flags(r), {"SELF_SCORED_INTERNAL_BRICKS"})
+        self.assertEqual((r.band, r.pct_35), ("PATIENT", 39.81))
+
+    def test_unverified_and_clean_records(self):
+        row = _by_id("grok_dog")
+        r = pif36.score_row(dict(row, brick_scorer={"by": "self"}))
+        self.assertEqual(self.flags(r), {"SELF_SCORED_BRICKS_UNVERIFIED"})
+        for bs in ("unstated", {"by": "unstated"}, {"by": "external"},
+                   {"by": "external", "internal_only": {"3": 0.0}},
+                   {"by": "self", "internal_only": {}},
+                   {"by": "self", "internal_only": {"3": 0.6}}):
+            r = pif36.score_row(dict(row, brick_scorer=bs))
+            self.assertFalse(self.flags(r), bs)
+            self.assertTrue(any("3.6 P82" in n for n in r.notes), bs)
+
+    def test_second_rater(self):
+        row = _by_id("v21_embodied_stakes")
+        bricks = row["crucible"] + row["sky_scraper"]
+        kw = dict(row, bricks_rater_b=list(bricks),
+                  brick_scorer={"by": "self", "internal_only": {"3": 0.0, "5": 0.0}})
+        r = pif36.score_row(kw)
+        self.assertEqual(self.flags(r), {"SELF_SCORED_INTERNAL_BRICKS", "SELF_SCORED_BRICKS_BAND_SENSITIVE"})
+        base = pif36.score_row(dict(row, bricks_rater_b=list(bricks)))
+        self.assertEqual((r.band, r.pct_35), (base.band, base.pct_35))
+        self.assertEqual(kw["bricks_rater_b"], bricks)
+        self.assertEqual(row["crucible"], [0.7] * 5)
+
+    def test_rejects_bad_inputs(self):
+        row = _by_id("grok_dog")
+        bad = ("", "self", 3, True, [], {}, {"internal_only": {}}, {"by": "ai"}, {"by": []},
+               {"by": "self", "extra": 1}, {"by": "self", "internal_only": None},
+               {"by": "self", "internal_only": [3]},
+               {"by": "self", "internal_only": {"0": 0}}, {"by": "self", "internal_only": {"21": 0}},
+               {"by": "self", "internal_only": {3: 0}}, {"by": "self", "internal_only": {"03": 0}},
+               {"by": "self", "internal_only": {"3": True}}, {"by": "self", "internal_only": {"3": "0"}},
+               {"by": "self", "internal_only": {"3": -0.1}}, {"by": "self", "internal_only": {"3": 1.1}},
+               {"by": "self", "internal_only": {"3": 0.7}},
+               {"by": "self", "internal_only": {"3": float("nan")}},
+               {"by": "self", "internal_only": {"3": float("inf")}})
+        for bs in bad:
+            with self.assertRaises(ValueError, msg=repr(bs)):
+                pif36.score_row(dict(row, brick_scorer=bs))
+
+    def test_all_table_rows_keep_scores(self):
+        changed = []
+        n = 0
+        for row in _rows():
+            n += 1
+            self.assertNotIn("brick_scorer", row)
+            base = pif36.score_row(row)
+            self.assertFalse(self.flags(base), row["id"])
+            self.assertFalse(any("3.6 P82" in x for x in base.notes), row["id"])
+            r35 = pif35.score_row(row)
+            self.assertEqual((base.band, base.pct_35), (r35.band, r35.pct_35), row["id"])
+            r = pif36.score_row(dict(row, brick_scorer={"by": "self", "internal_only": {"3": 0, "5": 0}}))
+            self.assertEqual((r.band, r.pct_35), (base.band, base.pct_35), row["id"])
+            if "SELF_SCORED_BRICKS_BAND_SENSITIVE" in r.flags_36:
+                changed.append(row["id"])
+        self.assertEqual(n, 31)
+        self.assertEqual(sorted(changed), sorted([
+            "v21_embodied_stakes", "v3_ex2_taxed_protects", "v14_brain_damaged_human", "v14_teenager"]))
