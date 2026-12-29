@@ -1370,5 +1370,49 @@ class TestResidueCeilingPinned(unittest.TestCase):
         self.assertEqual(pif35.score_row(dict(dog, residue_series=self.capped(dog, 0.65))).residue["delta_0"], 0.65)
 
 
+
+class TestBrickSelfScoringPinned(unittest.TestCase):
+    """3.5 behaviour pinned (P82): the scorer does not record who scored the bricks;
+    credit on bricks 3 and 5 can decide the band."""
+
+    def test_removing_credit_from_inner_bricks(self):
+        got = {}
+        for row in TABLE["rows"]:
+            c = list(row["crucible"])
+            c[2] = c[4] = 0.0
+            a = pif35.score_row(row)
+            b = pif35.score_row(dict(row, crucible=c))
+            if a.band != b.band:
+                got[row["id"]] = (a.band, a.pct_35, b.band, b.pct_35)
+        self.assertEqual(got, {
+            "v21_embodied_stakes": ("PATIENT", 58.5, "COIN", 35.1),
+            "v3_ex2_taxed_protects": ("PATIENT", 50.34, "COIN", 30.21),
+            "v14_brain_damaged_human": ("PATIENT", 48.86, "COIN", 29.32),
+            "v14_teenager": ("PATIENT", 70.19, "COIN", 42.12),
+        })
+
+    def test_ai_row_and_extra_metadata(self):
+        rows = {r["id"]: r for r in TABLE["rows"]}
+        ai = dict(rows["readme_overheating_grok"],
+                  residue_series=rows["v21_embodied_stakes"]["residue_series"])
+        a = pif35.score_row(ai)
+        self.assertEqual((a.band, a.pct_35), ("PATIENT", 58.5))
+        # 3.5 gives the same result whatever record of self-scoring is attached
+        marked = pif35.score_row(dict(ai, brick_scorer={"by": "self", "internal_only": {"3": 0.0, "5": 0.0}}))
+        self.assertEqual(marked.to_dict(), a.to_dict())
+        c = list(ai["crucible"])
+        c[2] = c[4] = 0.0
+        b = pif35.score_row(dict(ai, crucible=c))
+        self.assertEqual((b.band, b.pct_35), ("COIN", 35.1))
+
+    def test_single_inner_brick_can_lift_empty(self):
+        row = next(r for r in TABLE["rows"] if r["id"] == "v14_amazon_forest")
+        c = list(row["crucible"])
+        c[2] = round(c[2] + 0.5, 4)
+        a = pif35.score_row(row)
+        b = pif35.score_row(dict(row, crucible=c))
+        self.assertEqual((a.band, a.pct_35, b.band, b.pct_35), ("EMPTY", 5.11, "COIN", 6.63))
+
+
 if __name__ == "__main__":
     unittest.main()
