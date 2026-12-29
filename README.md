@@ -41,7 +41,7 @@ PIF 3.5 puts all the earlier pieces into **one tool**:
 | [`species_table_v35.json`](species_table_v35.json) | **Source of truth** for every worked example (bricks, cost ratio, continuity, residue series, intended band, provenance). |
 | [`gen_species_table.py`](gen_species_table.py) | Regenerates [`species_results_v35.md`](species_results_v35.md) and the README examples table from the JSON. |
 | [`PIF_3.5.md`](PIF_3.5.md) | Full 3.5 specification: formulas, thresholds, decisions and open items. |
-| [`tests/`](tests/) | One test run covering 3.5 and the older reference scorers. |
+| [`tests/`](tests/) | One test run covering 3.5, the 3.6 patches in `pif36.py`, and the older reference scorers. |
 | [`pif36.py`](pif36.py) | **3.6 patches on `main`** (merged via [PR #3](https://github.com/aresmerrell/Paradox-Identity-Framework/pull/3), Dec 28 2026); PIF 3.5 remains stable. Patches from [`PIF_3.6_PATCHES.md`](PIF_3.6_PATCHES.md) on top of `pif35.py`; 3.5 results are unchanged by default. |
 | [`PIF_3.6_MEASUREMENT_STUB.md`](PIF_3.6_MEASUREMENT_STUB.md) | **3.6 draft, incomplete.** What would count as an independent cost-ratio and residue observation for a cloud AI. |
 
@@ -65,7 +65,7 @@ r = pif35.score(
 print(r.band, r.pct_v20, r.pct_35)   # PATIENT 59.5 58.5 (approx.)
 ```
 
-Run `python3 pif35.py` to score every row of the species table.
+Run `python3 pif35.py` to score every row of the species table. Run `python3 pif36.py` to score the same rows with the 3.6 patches and compare each band with 3.5.
 
 **Known weaknesses and planned fixes:** see [`PIF_3.6_PATCHES.md`](PIF_3.6_PATCHES.md), the running 3.6 patch list (small fixes from PR #3 are in `pif36.py` on `main`; new small fixes go to a draft branch; big ones remain for Jarrod's review).
 
@@ -287,11 +287,13 @@ The v2.0 total is always reported alongside (`pct_v20`), so you can still comput
 
 The main tool is [`pif35.py`](pif35.py) (`python3 pif35.py` scores the whole species table). The older reference scorers are kept unchanged so their historical results stay reproducible: `scorer.py` (v1.4 flat), [`scorer_v21_bands.py`](scorer_v21_bands.py) (v2.0 `v20_score` + v2.1 bands), [`scorer_v3_cost_residue.py`](scorer_v3_cost_residue.py) and [`scorer_3.0.py`](scorer_3.0.py) (v3.0 experimental).
 
-One test run (Python standard library only) covers 3.5, the legacy scorers, regression checks that the v3.0 bugs are fixed in 3.5, and a check that the README examples match the species table:
+One test run (Python standard library only) covers 3.5, the 3.6 patches, the legacy scorers, regression checks that the v3.0 bugs are fixed in 3.5, and a check that the README examples match the species table:
 
 ```
 python3 -m unittest discover -s tests -v
 ```
+
+With pytest installed, `python3 -m pytest tests/ -q` runs the same tests.
 
 ---
 
