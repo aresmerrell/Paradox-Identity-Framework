@@ -1,8 +1,10 @@
 """PIF 3.6 draft - patches on top of the stable 3.5 scorer.
 
-Status: DRAFT on branch pif-3.6-draft. Not approved, not merged.
+Status: on main (merged via PR #3, Dec 28 2026). New small patches are first
+written on branch pif-3.6-draft; big rule changes remain for Jarrod's review.
 pif35.py (stable) is imported and left unchanged. Every patch listed in
-PIF_3.6_PATCHES.md that is marked "patched on pif-3.6-draft" lives here.
+PIF_3.6_PATCHES.md that is marked "patched in pif36.py on main" or
+"patched on pif-3.6-draft" lives here.
 
 Design rule: all 3.5 species-table rows score identically (same band, same
 percentages, same 3.5 flags) under 3.6 defaults. New optional inputs only

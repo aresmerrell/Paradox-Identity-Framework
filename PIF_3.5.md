@@ -1,12 +1,14 @@
 # PIF 3.5: one scorer, one table
 
 **Status:** Current. Approved by Jarrod and merged to `main` in [PR #2](https://github.com/aresmerrell/Paradox-Identity-Framework/pull/2) (Oct 2026).
+**PIF 3.6:** the small patches from [PR #3](https://github.com/aresmerrell/Paradox-Identity-Framework/pull/3) are now in [`pif36.py`](pif36.py) on `main` (merged via PR #3, Dec 28 2026). PIF 3.5 remains the stable version, and `pif35.py` is unchanged; big rule changes remain for Jarrod's review (see [`PIF_3.6_PATCHES.md`](PIF_3.6_PATCHES.md)).
+
 **The v2.0 core formula is unchanged inside 3.5.** The older v2.0, v2.1 and v3.0 files are kept for history and reproducibility.
 **Files:** `pif35.py` (scorer), `species_table_v35.json` (data), `gen_species_table.py` → `species_results_v35.md` (generated results), `tests/test_pif35.py`.
 
 ## Brick numbering (canonical for 3.5)
 v2.0 README order: **Crucible = bricks 1–5** (1 embodiment, 2 minimal self, 3 private/inner self, 4 multi-sensory integration, 5 emotional ownership & valence); **Sky-Scraper = bricks 6–20** (6 autobiographical memory … 20 mirror self-recognition). The v1.x numbering (Crucible at v1 bricks 1, 3, 4, 16, 17) is obsolete. The few v1.x brick vectors kept in the table were renumbered into v2.0 order.
-- 3.5 takes the bricks as an unlabelled list (`score()` gets 20 bare numbers; a table row gets two bare lists) and does not check which numbering they are in. A vector in v1.x order (the order of `scorer.py` v1.4 and the v1.x READMEs) is scored without error but with the wrong Crucible, so renumber it first. v1.x brick → v2.0 brick: 1→1, 2→20, 3→2, 4→3, 5→6, 6→7, 7→8, 8→9, 9→10, 10→11, 11→12, 12→13, 13→14, 14→15, 15→16, 16→4, 17→5, 18→17, 19→18, 20→19. The numbering can decide the band: `grok_baby`'s numbers read as a v1.x vector and renumbered go PATIENT → COIN (C 3.9 → 2.5, C_adj 2.4), and a system with weak senses and valence but full mirror and memory goes COIN → PATIENT if its v1.x vector is scored as given. Pinned in `tests/test_pif35.py`; see [P54](PIF_3.6_PATCHES.md) (flag-only `brick_numbering` key on `pif-3.6-draft`).
+- 3.5 takes the bricks as an unlabelled list (`score()` gets 20 bare numbers; a table row gets two bare lists) and does not check which numbering they are in. A vector in v1.x order (the order of `scorer.py` v1.4 and the v1.x READMEs) is scored without error but with the wrong Crucible, so renumber it first. v1.x brick → v2.0 brick: 1→1, 2→20, 3→2, 4→3, 5→6, 6→7, 7→8, 8→9, 9→10, 10→11, 11→12, 12→13, 13→14, 14→15, 15→16, 16→4, 17→5, 18→17, 19→18, 20→19. The numbering can decide the band: `grok_baby`'s numbers read as a v1.x vector and renumbered go PATIENT → COIN (C 3.9 → 2.5, C_adj 2.4), and a system with weak senses and valence but full mirror and memory goes COIN → PATIENT if its v1.x vector is scored as given. Pinned in `tests/test_pif35.py`; see [P54](PIF_3.6_PATCHES.md) (flag-only `brick_numbering` key in `pif36.py` on `main`, merged via PR #3, Dec 28 2026).
 
 ## What 3.5 keeps from v2.0
 - 20 bricks, each 0–1. C = Σ bricks 1–5, S = Σ bricks 6–20, M = C/5, total = (C + S·M)/20. Reported unchanged as `pct_v20`.
