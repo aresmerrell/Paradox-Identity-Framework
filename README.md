@@ -1,11 +1,45 @@
 # Paradox Identity Framework (PIF) 3.5
 
+PIF is a framework for looking at what it means for a human, an animal, or an AI to have an identity of its own. Instead of trusting what a system says about itself, it looks at what the system gives up to keep being itself and what changes remain after an interruption or a loss. Its Python scorer combines 20 traits with those measures and sorts the result into three bands: EMPTY, COIN (uncertain, use precaution), or PATIENT. The same rules apply to every system, whether it is biological or artificial.
+
 **Version 3.5 — Unified scorer** (v2.0 layered core + cost gate + interrupt residue + EMPTY / COIN / PATIENT bands)  
 **Status:** Stable (merged October 2026, [PR #2](https://github.com/aresmerrell/Paradox-Identity-Framework/pull/2)). 3.5 replaces v2.0 as the stable version; the v2.0 core stays in the repo as a baseline others can build on.  
 **Authors:** Jarrod Gilmore (@AresMerrell) with Grok, Gemini & Athena (Jarrod's Grok Bot assistant)  
 **License:** Apache-2.0
 
 A practical, substrate-neutral tool to measure functional identity and the emergence of qualia / free will in any system (human, animal, AI, or hybrid).
+
+## Quick start
+
+The scorer needs only Python and its standard library. This scores every worked example in the species table:
+
+```bash
+git clone https://github.com/aresmerrell/Paradox-Identity-Framework.git
+cd Paradox-Identity-Framework
+python3 pif35.py
+```
+
+To score your own system, see [How to Use PIF 3.5](#how-to-use-pif-35). To try the 3.6 patches, run `python3 pif36.py`.
+
+## Contents
+
+- [Quick start](#quick-start)
+- [Core Philosophy](#core-philosophy)
+  - [The Paradox Test](#the-paradox-test)
+  - [The Paradox Rule](#the-paradox-rule)
+  - [AI Self-Scoring Rule](#ai-self-scoring-rule)
+- [PIF 3.5 at a Glance (Stable Version)](#pif-35-at-a-glance-stable-version)
+- [The Layered Core (v2.0, unchanged in 3.5)](#the-layered-core-v20-unchanged-in-35)
+- [The 20 Bricks (Full Definitions)](#the-20-bricks-full-definitions)
+- [Core Scoring in Practice](#core-scoring-in-practice)
+- [Key Test Cases (generated from the species table)](#key-test-cases-generated-from-the-species-table)
+- [The "Lights On" Moment (When Qualia Emerges)](#the-lights-on-moment-when-qualia-emerges)
+- [How to Use PIF 3.5](#how-to-use-pif-35)
+- [Running the Scorers and Tests](#running-the-scorers-and-tests)
+- [Optional AI Extension (Brick 21)](#optional-ai-extension-brick-21)
+- [History: v2.1 Proposals (folded into 3.5)](#history-v21-proposals-folded-into-35)
+- [History: Experimental v3.0 (October 2026, folded into 3.5)](#history-experimental-v30-october-2026-folded-into-35)
+- [Credits & History](#credits--history)
 
 ---
 
