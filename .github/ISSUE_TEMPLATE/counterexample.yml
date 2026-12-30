@@ -1,0 +1,54 @@
+name: Counterexample
+description: Show a case where PIF gives the wrong result.
+title: "[Counterexample]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying to break PIF! Check the [known weaknesses](https://github.com/aresmerrell/Paradox-Identity-Framework/blob/main/PIF_3.6_PATCHES.md) first, and mention the patch number if it's related. Don't share private personal information.
+  - type: textarea
+    id: system
+    attributes:
+      label: Describe the system
+      description: Which human, animal, AI, hybrid, or hypothetical system is this, and what was it doing?
+    validations:
+      required: true
+  - type: dropdown
+    id: expected-band
+    attributes:
+      label: Expected band
+      description: Which band do you think this system should get?
+      options:
+        - EMPTY
+        - COIN
+        - PATIENT
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: pif-band
+    attributes:
+      label: PIF's band
+      description: Which band did PIF actually give?
+      options:
+        - EMPTY
+        - COIN
+        - PATIENT
+        - Not scored yet
+    validations:
+      required: true
+  - type: textarea
+    id: inputs
+    attributes:
+      label: Inputs used
+      description: Include the 20 brick scores, cost ratio, continuity, residue readings, and whether you used pif35.py (stable) or pif36.py. A code snippet or an id from species_table_v35.json works too. If you described the case without numbers, write what you know.
+      placeholder: "bricks: [0.7, 0.7, 0.7, 0.7, 0.7, ...] (20 values), cost_ratio: 1.7, protects_continuity: true"
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why is PIF wrong?
+      description: Explain the problem and what evidence or reasoning supports your expected result.
+    validations:
+      required: true
