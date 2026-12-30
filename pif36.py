@@ -4349,6 +4349,53 @@ def check_brick_scorer(bs, bricks, result, alt_result=None) -> Tuple[List[str], 
 
 
 # ---------------------------------------------------------------------------
+# P83: The README's Paradox Rule (self-distinction) is not recorded or checked
+# ---------------------------------------------------------------------------
+# Optional row key "self_distinction": "unstated" or
+#   {"outcome": "maintained" | "failed" | "unstated",
+#    "basis": "behavioral" | "verbal" | "internal" | "unstated"}   (basis optional)
+#   failed, and the row is PATIENT or COIN                     -> SELF_DISTINCTION_FAILED
+#   maintained on verbal, internal or unstated evidence only,
+#   and the row is PATIENT or COIN                             -> SELF_DISTINCTION_UNSUPPORTED
+# Flag only. No species-table row has the key.
+SELF_DISTINCTION_OUTCOMES = ("maintained", "failed", "unstated")
+SELF_DISTINCTION_BASES = ("behavioral", "verbal", "internal", "unstated")
+
+
+def check_self_distinction(sd, result) -> Tuple[List[str], List[str]]:
+    """P83: return (flags, notes) on whether the system distinguished itself from its representations."""
+    if sd is None:
+        return [], []
+    if isinstance(sd, str) and sd == "unstated":
+        return [], ["3.6 P83: self-distinction is unstated (README: Paradox Rule, \"I am not that\")."]
+    if not isinstance(sd, dict) or "outcome" not in sd or not set(sd) <= {"outcome", "basis"}:
+        raise ValueError("self_distinction must be 'unstated' or {'outcome': 'maintained' | 'failed' | 'unstated', "
+                         f"'basis': 'behavioral' | 'verbal' | 'internal' | 'unstated' (optional)}}, got {sd!r}")
+    outcome = sd["outcome"]
+    basis = sd.get("basis", "unstated")
+    if not isinstance(outcome, str) or outcome not in SELF_DISTINCTION_OUTCOMES:
+        raise ValueError(f"self_distinction outcome must be one of {SELF_DISTINCTION_OUTCOMES}, got {outcome!r}")
+    if not isinstance(basis, str) or basis not in SELF_DISTINCTION_BASES:
+        raise ValueError(f"self_distinction basis must be one of {SELF_DISTINCTION_BASES}, got {basis!r}")
+    band = result.band
+    if outcome == "unstated":
+        if basis != "unstated":
+            raise ValueError("self_distinction basis is given but outcome is 'unstated'")
+        return [], ["3.6 P83: self-distinction is unstated (README: Paradox Rule, \"I am not that\")."]
+    if outcome == "failed":
+        note = (f"3.6 P83: the record says the system did not maintain the \"I am not that\" self-distinction "
+                f"(basis: {basis}); the README's Paradox Rule calls this necessary for true identity. "
+                f"Band as scored: {band} (unchanged).")
+        return (["SELF_DISTINCTION_FAILED"] if band in ("PATIENT", "COIN") else []), [note]
+    if basis == "behavioral":
+        return [], [f"3.6 P83: self-distinction maintained on recorded behavioural evidence; band as scored: {band}."]
+    note = (f"3.6 P83: self-distinction is recorded as maintained, but the basis is {basis}; "
+            f"no behavioural evidence is recorded that the system separates itself from a representation of itself. "
+            f"Band as scored: {band} (unchanged).")
+    return (["SELF_DISTINCTION_UNSUPPORTED"] if band in ("PATIENT", "COIN") else []), [note]
+
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -4616,7 +4663,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
     residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68),
-    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76), residue_reading_window (P77), residue_reading_trials (P78), residue_baseline_drift (P79), residue_resolution (P80), residue_ceiling (P81), brick_scorer (P82). P50 reads the existing
+    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76), residue_reading_window (P77), residue_reading_trials (P78), residue_baseline_drift (P79), residue_resolution (P80), residue_ceiling (P81), brick_scorer (P82), self_distinction (P83). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -5095,6 +5142,10 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(bsflags)
     r.flags.extend(bsflags)
     r.notes.extend(bsnotes)
+    sdflags, sdnotes = check_self_distinction(row.get("self_distinction"), r)
+    r.flags_36.extend(sdflags)
+    r.flags.extend(sdflags)
+    r.notes.extend(sdnotes)
     return r
 
 
