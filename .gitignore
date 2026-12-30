@@ -1,2 +1,15 @@
 __pycache__/
 *.pyc
+.env
+.env.*
+.venv/
+venv/
+.pytest_cache/
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+dist/
+build/
+*.egg-info/

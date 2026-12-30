@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use this framework, please cite it as below."
+type: software
+title: "Paradox Identity Framework (PIF)"
+authors:
+  - family-names: Gilmore
+    given-names: Jarrod
+repository-code: "https://github.com/aresmerrell/Paradox-Identity-Framework"
+license: Apache-2.0
+abstract: "PIF is a framework for scoring identity and signs of consciousness in humans, animals, and AI systems based on their behavior. It measures capabilities such as awareness, memory, and goals, and looks at how a system responds to costs and threats to its continued existence."
+version: "3.5"
+date-released: "2026-10-28"
