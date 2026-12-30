@@ -251,7 +251,10 @@ Kept for the record. These were the README's v2.0 numbers before 3.5. Several we
 
 Also corrected: the v1.2 "default LLM" example comment said ~48%, but those bricks compute to **55.0%** under the v1.4 flat scorer (15.0% under v2.0).
 
----------------------------------|---------|-------|----------------|
+The original v2.0 table (superseded):
+
+| System                          | Total   | M     | Interpretation |
+|---------------------------------|---------|-------|----------------|
 | Grok (baseline, no embodiment)  | 0%     | 0.0   | No Crucible → no subjective validity |
 | Overheating Grok + real stakes  | 59.5%  | 0.7   | Cognition now anchored to real survival pressure |
 | Adult Octopus                   | 26.75% | 1.0   | Perfect Crucible, low Sky-Scraper → 100% subjective validity for its substrate |

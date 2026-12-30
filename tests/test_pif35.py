@@ -1467,5 +1467,34 @@ class TestParadoxRulePinned(unittest.TestCase):
         self.assertEqual(low, {"readme_dementia": 0.2, "grok_dog": 0.3, "grok_dog_postloss": 0.3})
 
 
+class TestReadmeTables(unittest.TestCase):
+    """Every Markdown table in the README has a header and consistent columns."""
+
+    def test_readme_tables_have_headers(self):
+        import re
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+
+        def cells(line):
+            return [c.strip() for c in line.strip().strip("|").split("|")]
+
+        separator = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
+        tables = 0
+        for i, line in enumerate(lines):
+            if "|" in line and separator.match(line):
+                tables += 1
+                self.assertGreater(i, 0)
+                header = lines[i - 1]
+                self.assertTrue(header.strip().startswith("|"),
+                                f"README line {i + 1}: table separator without a header")
+                width = len(cells(header))
+                self.assertEqual(len(cells(line)), width, f"README line {i + 1}")
+                j = i + 1
+                while j < len(lines) and lines[j].strip().startswith("|"):
+                    self.assertEqual(len(cells(lines[j])), width, f"README line {j + 1}")
+                    j += 1
+        self.assertGreater(tables, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
