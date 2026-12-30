@@ -1,0 +1,29 @@
+# Paradox Identity Framework (PIF)
+
+> PIF is an open-source, substrate-neutral framework and Python scorer for testing functional identity, and signs of conscious experience and free will, in any system: human, animal, AI, or hybrid. Instead of trusting what a system says about itself, it asks what the system will give up to protect its own continuity, and whether an interruption or loss leaves a measurable mark that fades over time. Results fall into three bands: EMPTY, COIN (uncertain, use precaution), and PATIENT. Created by Jarrod Gilmore (@AresMerrell), developed with Grok, Gemini and Athena. Apache-2.0, Python standard library only.
+
+Key ideas:
+- The Paradox Test: if a human and an AI pass the same test, you cannot credit one with identity and deny it to the other.
+- The Paradox Rule: a real self keeps an "I am not that" distinction from its reflection or representation.
+- 20 "bricks" (traits): 5 core Crucible bricks and 15 Sky-Scraper identity bricks, combined with a cost gate and a fitted interrupt-residue decay curve.
+- The Dog Test: long-term, language-free care of a living or simulated creature, with resource sacrifice and residue after loss.
+- The octopus is used as an "alien benchmark" for fairness.
+- An AI scoring itself only gets credit for what people can verify from outside.
+
+Quick start: `git clone https://github.com/aresmerrell/Paradox-Identity-Framework.git && cd Paradox-Identity-Framework && python3 pif35.py`
+
+## Docs
+- [README](https://github.com/aresmerrell/Paradox-Identity-Framework/blob/main/README.md): philosophy, the 20 bricks, scoring formulas and examples
+- [PIF 3.5 specification](https://github.com/aresmerrell/Paradox-Identity-Framework/blob/main/PIF_3.5.md): stable version, formulas, thresholds and decisions
+- [Dog Test protocol](https://github.com/aresmerrell/Paradox-Identity-Framework/blob/main/dog_test_protocol.md): the long-horizon care test and its five rules
+- [Known weaknesses and patches](https://github.com/aresmerrell/Paradox-Identity-Framework/blob/main/PIF_3.6_PATCHES.md): public list of found problems and proposed fixes; counterexamples welcome
+
+## Code
+- [pif35.py](https://github.com/aresmerrell/Paradox-Identity-Framework/blob/main/pif35.py): stable scorer
+- [pif36.py](https://github.com/aresmerrell/Paradox-Identity-Framework/blob/main/pif36.py): 3.6 patches (warning flags; 3.5 results unchanged by default)
+- [species_table_v35.json](https://github.com/aresmerrell/Paradox-Identity-Framework/blob/main/species_table_v35.json): 31 worked examples (humans, animals, AI); inputs are illustrative, not experimental data
+- [species_results_v35.md](https://github.com/aresmerrell/Paradox-Identity-Framework/blob/main/species_results_v35.md): scores for every example
+
+## Optional
+- [CITATION.cff](https://github.com/aresmerrell/Paradox-Identity-Framework/blob/main/CITATION.cff): how to cite PIF
+- [Discussions](https://github.com/aresmerrell/Paradox-Identity-Framework/discussions): debate the framework or try to break it
