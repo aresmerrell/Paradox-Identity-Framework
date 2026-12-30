@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Open debate and questions
+    url: https://github.com/aresmerrell/Paradox-Identity-Framework/discussions
+    about: Debate the framework, ask a question, or discuss an idea before filing an issue.
+  - name: Known weaknesses and patches
+    url: https://github.com/aresmerrell/Paradox-Identity-Framework/blob/main/PIF_3.6_PATCHES.md
+    about: See problems that are already recorded and the fixes proposed for them.
