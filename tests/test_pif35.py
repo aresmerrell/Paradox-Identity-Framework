@@ -1414,5 +1414,58 @@ class TestBrickSelfScoringPinned(unittest.TestCase):
         self.assertEqual((a.band, a.pct_35, b.band, b.pct_35), ("EMPTY", 5.11, "COIN", 6.63))
 
 
+class TestParadoxRulePinned(unittest.TestCase):
+    """3.5 behaviour pinned (P83): bands do not depend on the Sky-Scraper bricks,
+    and no input records the README's Paradox Rule."""
+
+    def zero(self, row, ids):
+        c, s = list(row["crucible"]), list(row["sky_scraper"])
+        for i in ids:
+            if i <= 5:
+                c[i - 1] = 0.0
+            else:
+                s[i - 6] = 0.0
+        return pif35.score_row(dict(row, crucible=c, sky_scraper=s))
+
+    def test_removing_self_related_bricks_changes_no_band(self):
+        for ids in ((20,), (2, 20), (2, 8, 10, 12, 13, 17, 20), (2,) + tuple(range(6, 21))):
+            bands = {"PATIENT": 0, "COIN": 0, "EMPTY": 0}
+            for row in TABLE["rows"]:
+                with self.subTest(ids=ids, row=row["id"]):
+                    a = pif35.score_row(row)
+                    b = self.zero(row, ids)
+                    self.assertEqual(a.band, b.band)
+                    bands[b.band] += 1
+            self.assertEqual(bands, {"PATIENT": 11, "COIN": 11, "EMPTY": 9})
+
+    def test_percentages(self):
+        rows = {r["id"]: r for r in TABLE["rows"]}
+        cases = [
+            ("readme_healthy_human", (20,), 98.00, 93.13),
+            ("grok_dog", (20,), 39.81, 38.65),
+            ("readme_healthy_human", (2, 8, 10, 12, 13, 17, 20), 98.00, 55.04),
+            ("grok_dog", (2, 8, 10, 12, 13, 17, 20), 39.81, 27.90),
+            ("grok_baby", (2, 8, 10, 12, 13, 17, 20), 30.46, 21.30),
+            ("readme_healthy_human", (2,) + tuple(range(6, 21)), 98.00, 20.00),
+            ("grok_dog", (2,) + tuple(range(6, 21)), 39.81, 16.09),
+        ]
+        for rid, ids, before, after in cases:
+            with self.subTest(row=rid, ids=ids):
+                a = pif35.score_row(rows[rid])
+                b = self.zero(rows[rid], ids)
+                self.assertEqual((a.band, a.pct_35), ("PATIENT", before))
+                self.assertEqual((b.band, b.pct_35), ("PATIENT", after))
+
+    def test_35_ignores_self_distinction_record(self):
+        for row in TABLE["rows"]:
+            marked = dict(row, self_distinction={"outcome": "failed", "basis": "behavioral"})
+            self.assertEqual(pif35.score_row(marked).to_dict(), pif35.score_row(row).to_dict(), row["id"])
+
+    def test_patient_rows_with_low_mirror_recognition(self):
+        low = {r["id"]: r["sky_scraper"][14] for r in TABLE["rows"]
+               if pif35.score_row(r).band == "PATIENT" and r["sky_scraper"][14] < 0.5}
+        self.assertEqual(low, {"readme_dementia": 0.2, "grok_dog": 0.3, "grok_dog_postloss": 0.3})
+
+
 if __name__ == "__main__":
     unittest.main()
