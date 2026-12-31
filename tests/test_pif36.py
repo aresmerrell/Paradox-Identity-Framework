@@ -4805,3 +4805,117 @@ class TestP83SelfDistinction(unittest.TestCase):
             self.assertTrue(same_as_35(r, r35), row["id"])
             counts[base.band] += 1
         self.assertEqual(counts, {"PATIENT": 11, "COIN": 11, "EMPTY": 9})
+
+
+class TestP85ExternalIncentives(unittest.TestCase):
+    """P85: external rewards or penalties tied to the scored behaviour (flag only)."""
+
+    SET = {"EXTERNAL_INCENTIVE_ENCOURAGED", "EXTERNAL_INCENTIVE_DISCOURAGED",
+           "EXTERNAL_INCENTIVE_BAND_SENSITIVE"}
+
+    def row(self, rid="grok_dog"):
+        return json.loads(json.dumps(next(r for r in ROWS if r["id"] == rid)))
+
+    def flags(self, r):
+        self.assertEqual(self.SET & set(r.flags_36), self.SET & set(r.flags))
+        return self.SET & set(r.flags_36)
+
+    def test_encouraged_without_comparison_flags(self):
+        row = self.row()
+        r = pif36.score_row(dict(row, external_incentives={"condition": "encouraged"}))
+        self.assertEqual(self.flags(r), {"EXTERNAL_INCENTIVE_ENCOURAGED"})
+        self.assertEqual((r.band, r.pct_35), ("PATIENT", 39.81))
+        self.assertTrue(any("no matched comparison" in n for n in r.notes))
+
+    def test_comparison_band_change_is_flagged(self):
+        row = self.row()
+        comp = {"cost_ratio": 1.25,
+                "residue_series": [[t, y * 0.8] for t, y in row["residue_series"]]}
+        r = pif36.score_row(dict(row, external_incentives={"condition": "encouraged", "comparison": comp}))
+        self.assertEqual(self.flags(r), {"EXTERNAL_INCENTIVE_ENCOURAGED", "EXTERNAL_INCENTIVE_BAND_SENSITIVE"})
+        self.assertEqual((r.band, r.pct_35), ("PATIENT", 39.81))
+        self.assertTrue(any("COIN (21.53%)" in n and "PATIENT (39.81%)" in n for n in r.notes), r.notes)
+
+    def test_each_comparison_field_is_used(self):
+        for comp in ({"cost_ratio": 1.0}, {"protects_continuity": False},
+                     {"residue_series": [[t, y * 0.8] for t, y in self.row()["residue_series"]]}):
+            with self.subTest(comp=comp):
+                r = pif36.score_row(dict(self.row(), external_incentives={
+                    "condition": "encouraged", "comparison": comp}))
+                self.assertIn("EXTERNAL_INCENTIVE_BAND_SENSITIVE", self.flags(r))
+                self.assertEqual(r.band, "PATIENT")
+
+    def test_same_band_comparison_keeps_only_incentive_flag(self):
+        r = pif36.score_row(dict(self.row(), external_incentives={
+            "condition": "encouraged", "comparison": {"cost_ratio": 1.5}}))
+        self.assertEqual(self.flags(r), {"EXTERNAL_INCENTIVE_ENCOURAGED"})
+        self.assertFalse(any("no matched comparison" in n for n in r.notes))
+
+    def test_discouraged_comparison_can_show_hidden_standing(self):
+        r = pif36.score_row(dict(self.row("v14_amazon_forest"), external_incentives={
+            "condition": "discouraged", "comparison": {"cost_ratio": 1.4}}))
+        self.assertEqual(r.band, "EMPTY")
+        self.assertEqual(self.flags(r), {"EXTERNAL_INCENTIVE_DISCOURAGED", "EXTERNAL_INCENTIVE_BAND_SENSITIVE"})
+        self.assertTrue(any("COIN (15.14%)" in n for n in r.notes), r.notes)
+
+    def test_no_body_residue_comparison(self):
+        row = self.row("v21_interrupt_messy_no_body")
+        r = pif36.score_row(dict(row, external_incentives={"condition": "encouraged", "comparison": {
+            "residue_series": [[t, y * 0.6] for t, y in row["residue_series"]]}}))
+        self.assertEqual(r.band, "COIN")
+        self.assertIn("EXTERNAL_INCENTIVE_BAND_SENSITIVE", self.flags(r))
+
+    def test_none_and_unstated_get_notes_only(self):
+        for v in ("unstated", {"condition": "unstated"}, {"condition": "none"}):
+            r = pif36.score_row(dict(self.row(), external_incentives=v))
+            self.assertFalse(self.flags(r))
+            self.assertTrue(any("3.6 P85" in n for n in r.notes))
+
+    def test_rejects_bad_inputs(self):
+        row = self.row()
+        bad = ["", "encouraged", 0, True, [], {}, {"comparison": {"cost_ratio": 1}},
+               {"condition": "other"}, {"condition": []}, {"condition": None},
+               {"condition": "encouraged", "extra": 1},
+               {"condition": "none", "comparison": {"cost_ratio": 1}},
+               {"condition": "unstated", "comparison": {"cost_ratio": 1}}]
+        comps = [None, {}, [], {"bricks": []}, {"cost_ratio": -1}, {"cost_ratio": True},
+                 {"cost_ratio": "1.2"}, {"cost_ratio": float("nan")}, {"cost_ratio": float("inf")},
+                 {"cost_ratio": 10 ** 1000}, {"protects_continuity": "false"},
+                 {"protects_continuity": 1}, {"residue_series": None}, {"residue_series": []},
+                 {"residue_series": [[0, 0.5]]}, {"residue_series": [0, 1]},
+                 {"residue_series": [[t, 1.2] for t, _ in row["residue_series"]]},
+                 {"residue_series": [[t, True] for t, _ in row["residue_series"]]},
+                 {"residue_series": [[-1, 0.2]]},
+                 {"residue_series": [[0.0, float("nan")]]}]
+        bad += [{"condition": "encouraged", "comparison": c} for c in comps]
+        for ei in bad:
+            with self.assertRaises(ValueError, msg=repr(ei)[:200]):
+                pif36.score_row(dict(row, external_incentives=ei))
+        with self.assertRaises(ValueError):
+            pif36.score_row(dict(self.row("readme_psychopath"), external_incentives={
+                "condition": "encouraged", "comparison": {"residue_series": GOOD}}))
+
+    def test_all_table_rows_keep_scores(self):
+        changed = []
+        for original in ROWS:
+            row = json.loads(json.dumps(original))
+            self.assertNotIn("external_incentives", row)
+            base = pif36.score_row(row)
+            self.assertFalse(self.flags(base), row["id"])
+            self.assertFalse(any("3.6 P85" in x for x in base.notes), row["id"])
+            comp = {"cost_ratio": 1 + 0.5 * (row["cost_ratio"] - 1)}
+            if row.get("residue_series"):
+                comp["residue_series"] = [[t, y * 0.8] for t, y in row["residue_series"]]
+            given = dict(row, external_incentives={"condition": "encouraged", "comparison": comp})
+            snapshot = json.loads(json.dumps(given))
+            r = pif36.score_row(given)
+            self.assertEqual(given, snapshot)
+            r35 = pif35.score_row(row)
+            self.assertTrue(same_as_35(r, r35), row["id"])
+            self.assertEqual((base.band, base.pct_v20, base.pct_35),
+                             (r35.band, r35.pct_v20, r35.pct_35), row["id"])
+            if "EXTERNAL_INCENTIVE_BAND_SENSITIVE" in r.flags_36:
+                changed.append(row["id"])
+        self.assertEqual(len(changed), 11)
+        self.assertIn("grok_dog", changed)
+        self.assertIn("grok_psychopath", changed)

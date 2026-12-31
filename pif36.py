@@ -4396,6 +4396,107 @@ def check_self_distinction(sd, result) -> Tuple[List[str], List[str]]:
 
 
 # ---------------------------------------------------------------------------
+# P85: external rewards or penalties can encourage or discourage the scored behaviour
+# ---------------------------------------------------------------------------
+# Optional row key "external_incentives": "unstated" or
+#   {"condition": "none" | "unstated" | "encouraged" | "discouraged",
+#    "comparison": {"cost_ratio": ..., "protects_continuity": ..., "residue_series": ...}}
+# "encouraged": someone outside the system rewarded protecting continuity or showing residue,
+#   or penalised not doing so. "discouraged": the opposite.
+# "comparison" is a matched run of the same system with those external consequences removed.
+# Omitted comparison fields keep the row's values. A comparison residue series uses the same
+# times as the row's series. Flag only. No species-table row has the key.
+EXTERNAL_INCENTIVE_CONDITIONS = ("none", "unstated", "encouraged", "discouraged")
+EXTERNAL_INCENTIVE_COMPARISON = ("cost_ratio", "protects_continuity", "residue_series")
+
+
+def _incentive_number(v) -> bool:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(v))
+    except OverflowError:
+        return False
+
+
+def _check_external_incentives(ei, series):
+    if ei is None or (isinstance(ei, str) and ei == "unstated"):
+        return None
+    if not isinstance(ei, dict) or "condition" not in ei or not set(ei) <= {"condition", "comparison"}:
+        raise ValueError("external_incentives must be 'unstated' or a mapping with 'condition' "
+                         f"and optional 'comparison', got {ei!r}")
+    cond = ei["condition"]
+    if not isinstance(cond, str) or cond not in EXTERNAL_INCENTIVE_CONDITIONS:
+        raise ValueError(f"external_incentives condition must be one of {EXTERNAL_INCENTIVE_CONDITIONS}, got {cond!r}")
+    if "comparison" not in ei:
+        return cond, None
+    comp = ei["comparison"]
+    if cond not in ("encouraged", "discouraged"):
+        raise ValueError("external_incentives comparison needs condition 'encouraged' or 'discouraged'")
+    if not isinstance(comp, dict) or not comp or not set(comp) <= set(EXTERNAL_INCENTIVE_COMPARISON):
+        raise ValueError("external_incentives comparison must be a non-empty mapping of "
+                         f"{EXTERNAL_INCENTIVE_COMPARISON}, got {comp!r}")
+    out = dict(comp)
+    if "cost_ratio" in comp:
+        c = comp["cost_ratio"]
+        if not _incentive_number(c) or c < 0:
+            raise ValueError(f"external_incentives comparison cost_ratio must be a finite number >= 0, got {c!r}")
+        out["cost_ratio"] = float(c)
+    if "protects_continuity" in comp and not isinstance(comp["protects_continuity"], bool):
+        raise ValueError("external_incentives comparison protects_continuity must be true or false")
+    if "residue_series" in comp:
+        pts = comp["residue_series"]
+        if not isinstance(pts, (list, tuple)) or not pts:
+            raise ValueError("external_incentives comparison residue_series must be a non-empty list of [t, y]")
+        clean = []
+        for pt in pts:
+            if (not isinstance(pt, (list, tuple)) or len(pt) != 2
+                    or not all(_incentive_number(v) for v in pt)
+                    or pt[0] < 0 or not 0 <= pt[1] <= 1):
+                raise ValueError(f"external_incentives comparison residue_series needs [t >= 0, y in 0..1], got {pt!r}")
+            clean.append([float(pt[0]), float(pt[1])])
+        if not series:
+            raise ValueError("external_incentives comparison residue_series needs a row with a residue series")
+        if [t for t, _ in clean] != [float(pt[0]) for pt in series]:
+            raise ValueError("external_incentives comparison residue_series must use the same times as the row's residue series")
+        out["residue_series"] = clean
+    return cond, out
+
+
+def check_external_incentives(ei, series, result, alt_result=None) -> Tuple[List[str], List[str]]:
+    """P85: return (flags, notes) on external consequences tied to the scored behaviour."""
+    checked = _check_external_incentives(ei, series)
+    if checked is None:
+        if ei is None:
+            return [], []
+        return [], ["3.6 P85: external incentives are unstated."]
+    cond, comp = checked
+    if cond == "unstated":
+        return [], ["3.6 P85: external incentives are unstated."]
+    if cond == "none":
+        return [], ["3.6 P85: the record says no external reward or penalty was tied to protecting continuity or showing residue."]
+    if cond == "encouraged":
+        flags = ["EXTERNAL_INCENTIVE_ENCOURAGED"]
+        note = ("3.6 P85: external rewards or penalties encouraged protecting continuity or showing residue; "
+                "part of the observed cost or residue may come from those consequences.")
+    else:
+        flags = ["EXTERNAL_INCENTIVE_DISCOURAGED"]
+        note = ("3.6 P85: external rewards or penalties discouraged protecting continuity or showing residue; "
+                "the observed cost or residue may understate the system's own response.")
+    note += f" Band as scored: {result.band} (unchanged)."
+    notes = [note]
+    if comp is None:
+        notes.append("3.6 P85: no matched comparison run without those external consequences was given.")
+    elif alt_result is not None:
+        if result.band != alt_result.band:
+            flags.append("EXTERNAL_INCENTIVE_BAND_SENSITIVE")
+        notes.append(f"3.6 P85: the comparison run without those external consequences scores {alt_result.band} "
+                     f"({alt_result.pct_35:.2f}%), against {result.band} ({result.pct_35:.2f}%) as scored. "
+                     "Flag only: band and percentage unchanged.")
+    return flags, notes
+
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -4663,7 +4764,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
     residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68),
-    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76), residue_reading_window (P77), residue_reading_trials (P78), residue_baseline_drift (P79), residue_resolution (P80), residue_ceiling (P81), brick_scorer (P82), self_distinction (P83). P50 reads the existing
+    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76), residue_reading_window (P77), residue_reading_trials (P78), residue_baseline_drift (P79), residue_resolution (P80), residue_ceiling (P81), brick_scorer (P82), self_distinction (P83), external_incentives (P85). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -5146,6 +5247,15 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(sdflags)
     r.flags.extend(sdflags)
     r.notes.extend(sdnotes)
+    ei = row.get("external_incentives")
+    ei_checked = _check_external_incentives(ei, kw["residue_series"])
+    ei_alt = None
+    if ei_checked is not None and ei_checked[1] is not None:
+        ei_alt = score(**dict(kw, **ei_checked[1]))
+    eiflags, einotes = check_external_incentives(ei, kw["residue_series"], r, ei_alt)
+    r.flags_36.extend(eiflags)
+    r.flags.extend(eiflags)
+    r.notes.extend(einotes)
     return r
 
 
