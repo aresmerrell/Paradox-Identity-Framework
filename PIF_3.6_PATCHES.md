@@ -10,7 +10,7 @@ This is the **running list of known weaknesses in PIF and how to fix them**. It 
 - Sources so far: Gemini's critical review (Oct 28 2026), Grok's review of 3.5 main (Oct 28 2026, relayed by Jarrod), Grok's review of this patch list (Oct 28 2026), and Athena's own audit. Where reviewers raised the same point, it is one entry marked "also raised by …".
 - Numbers in each entry were checked by running `pif35.py` / `pif36.py` on the date in that entry's Source line (P1–P21: Oct 28, 2026).
 
-**Status key:** `patched in pif36.py on main` = implemented and tested on `main` (merged via PR #3 or PR #4) · `patched on pif-3.6-draft` = a newer patch, implemented and tested on the draft branch, awaiting approval · `recorded — for Jarrod's review` = written down only · `needs Jarrod's decision` = a choice only he should make.
+**Status key:** `patched in pif36.py on main` = implemented and tested on `main` (merged via PR #3 or PR #4) · `patched on pif-3.6-draft` = a newer patch, implemented and tested on the draft branch, awaiting approval · `recorded — for Jarrod's review` = written down only · `needs Jarrod's decision` = a choice only he should make · `approved by Jarrod on YYYY-MM-DD; not yet implemented on main` = Jarrod approved the entry; implementation into `main` still needs a separate merge approval.
 
 ---
 
@@ -117,14 +117,17 @@ Per Grok's review of the patch list (Oct 28 2026), agreed by Athena. Jarrod sets
 | P85 | External rewards or penalties can produce or hide the cost and residue PIF scores: in a hypothetical comparison without an incentive, 11 of 31 rows change band | Small (decision recorded) | patched on pif-3.6-draft (flags only, band unchanged); which condition decides the band recorded — for Jarrod's review |
 | P86 | PIF does not directly check whether a system recognizes a stranger's stakes, changes its choices after causing harm, or applies the same principle across circumstances | Big | recorded — for Jarrod's review |
 | P87 | Neither scorer records whether the system knew it was being tested or observed, so public and private behavior cannot be compared | Big | recorded — for Jarrod's review |
-| P88 | Twin copies, separate interrogation, and newborn lock-in separate history-built agents from simple fakes in some conditions, but an event-log fake and a lock-in mimic largely pass, and PIF scored every copy PATIENT | Big | recorded — for Jarrod's review |
-| P89 | Gemini's cost rubric drops the tuned fake to COIN but also drops earlier learners, and counts belief-driven persistence as waste even when it recovers more targets | Big | recorded — for Jarrod's review |
-| P90 | Raw wear credited as sacrifice makes a mortal script PATIENT in 200 of 200 runs; comparing cost and scar-keeping with a matched stranger separates indiscriminate waste | Big | recorded — for Jarrod's review |
-| P91 | Gemini's black-box bond tests (partner swap with balanced partners, dose-response, twin cross-fostering, novel cue) fail scripts and pass history agents; an episodic and association mimic is the ceiling | Big | recorded — for Jarrod's review |
-| P92 | A declining and then unrecoverable partner separates reward-based from history-based attachment and exposes a plain controller; no agent anticipated the loss | Big | recorded — for Jarrod's review |
-| P93 | Knowing a partner can be lost lowered care in value-maximizing agents, and a known date lowered care near the end; evolution produced partner-specific bonds but not persistence or anticipation | Big | recorded — for Jarrod's review |
-| P94 | Conflict and medieval-kingdom worlds produced thieves and parasitic forces, not mutualism; raw care spending scored almost all evolved agents PATIENT without partner-specific bonds, and the target-specific check removed all of those PATIENTs | Big | recorded — for Jarrod's review |
-| P95 | The behaviors that separated bond-like agents from fakes are Sky-Scraper-type behaviors, but no PIF band rule reads the Sky-Scraper | Big | recorded — for Jarrod's review |
+| P88 | Twin copies, separate interrogation, and newborn lock-in separate history-built agents from simple fakes in some conditions, but an event-log fake and a lock-in mimic largely pass, and PIF scored every copy PATIENT | Big | approved by Jarrod on 2026-12-30; not yet implemented on main |
+| P89 | Gemini's cost rubric drops the tuned fake to COIN but also drops earlier learners, and counts belief-driven persistence as waste even when it recovers more targets | Big | approved by Jarrod on 2026-12-30; not yet implemented on main |
+| P90 | Raw wear credited as sacrifice makes a mortal script PATIENT in 200 of 200 runs; comparing cost and scar-keeping with a matched stranger separates indiscriminate waste | Big | approved by Jarrod on 2026-12-30; not yet implemented on main |
+| P91 | Gemini's black-box bond tests (partner swap with balanced partners, dose-response, twin cross-fostering, novel cue) fail scripts and pass history agents; an episodic and association mimic is the ceiling | Big | approved by Jarrod on 2026-12-30; not yet implemented on main |
+| P92 | A declining and then unrecoverable partner separates reward-based from history-based attachment and exposes a plain controller; no agent anticipated the loss | Big | approved by Jarrod on 2026-12-30; not yet implemented on main |
+| P93 | Knowing a partner can be lost lowered care in value-maximizing agents, and a known date lowered care near the end; evolution produced partner-specific bonds but not persistence or anticipation | Big | approved by Jarrod on 2026-12-30; not yet implemented on main |
+| P94 | Conflict and medieval-kingdom worlds produced thieves and parasitic forces, not mutualism; raw care spending scored almost all evolved agents PATIENT without partner-specific bonds, and the target-specific check removed all of those PATIENTs | Big | approved by Jarrod on 2026-12-30; not yet implemented on main |
+| P95 | The behaviors that separated bond-like agents from fakes are Sky-Scraper-type behaviors, but no PIF band rule reads the Sky-Scraper | Big | approved by Jarrod on 2026-12-30; not yet implemented on main |
+| P96 | One binary signal became cheap talk and did not coordinate revolt; the target-specific check removed all false PATIENTs | Big | approved by Jarrod on 2026-12-30; not yet implemented on main |
+| P97 | A scripted proximity-follower passes the full target-specific check, including swap and twin tests | Big | approved by Jarrod on 2026-12-30; not yet implemented on main |
+| P98 | The target-specific check rewards rigid consistency and drops history-dependent dual agents | Big | approved by Jarrod on 2026-12-30; not yet implemented on main |
 
 ---
 
@@ -1036,7 +1039,7 @@ Both formulas were missing from the relayed message. The following is **Athena's
 - **Proposed fix:** Treat twin drift, separate interrogation, and lock-in as supporting evidence only, always with accuracy checks against what actually happened and with the early-period check for abrupt lock-in. Do not use them alone to grant PATIENT. *Decision for Jarrod:* whether to add any of these as recorded tests.
 - **Overlaps:** P1 (faked residue), P66 (residue target specificity), P84 (scripted controller).
 - **Size:** Big.
-- **Status:** recorded — for Jarrod's review.
+- **Status:** approved by Jarrod on 2026-12-30; not yet implemented on main. Approval covers the patch entry only, not merging any pull request.
 - **Source:** Athena simulations sim02 and sim03, Dec 30 2026; Jarrod's separate-interrogation idea. Scripts and reports: [`simulations/`](simulations/README.md).
 
 ## P89. The proposed cost rubric drops honest learners along with the tuned fake, and counts belief-driven persistence as waste
@@ -1045,16 +1048,16 @@ Both formulas were missing from the relayed message. The following is **Athena's
 - **Proposed fix:** Before applying the rubric, record which actions were available and what outcome the reference must match; report W and S against more than one valid reference when they disagree. Consider combining the rubric with the target-specific check (P90). *Decision for Jarrod:* how to treat persistence that is costly but sometimes pays off.
 - **Overlaps:** P67 (cost capacity), P84 (scripted controller and cost rubric).
 - **Size:** Big.
-- **Status:** recorded — for Jarrod's review.
+- **Status:** approved by Jarrod on 2026-12-30; not yet implemented on main. Approval covers the patch entry only, not merging any pull request.
 - **Source:** Athena simulation sim04, Dec 30 2026. Script and report: [`simulations/`](simulations/README.md).
 
 ## P90. Raw wear credited as sacrifice rewards indiscriminate loss; target-specific excess against a matched stranger separates it
 - **Problem:** Sim05 gave agents capability that wears down with effort and never heals, and ran each agent with its familiar target and with an equal-value stranger. The mortal script, which uses expensive corrections and keeps searching after any loss, lost 6.40% of its capability against 1.38% for the sim02 learner, but spent exactly the same on the stranger as on its own target (specific excess 0.0). The learner spent 7.0 more energy on its familiar target. If raw wear is fed into PIF as cost, the mortal script is PATIENT in 200 of 200 runs. Under the main rubric every agent was COIN, because credit was capped at the reference cost. With the stake-adjusted score, the mortal script was COIN in 200 of 200, while the learners reached PATIENT, but so did the lock-in mimic, which also concentrated spending on its preferred target (specific excess 14.4). Comparing rollback choices on the stranger separated a script that never rolls back (kept the scar in 200 of 200 stranger runs) from an agent whose rollback depends on a bond (restored its backup in 200 of 200 stranger runs); on the familiar target alone they were identical. Wear and specificity did not tell a true belief from a false one (specific excess 2.1 for both).
 - **Why it matters:** Crediting any loss of capability as sacrifice recreates the waste loophole from P84. The signal is selective keeping of the cost or the scar for the bonded target compared with a stranger.
-- **Proposed fix:** Do not credit raw wear unless it is capped like energy. Record cost and residue for the target and for a matched stranger, and credit extra cost only when it is specific to the target. A script that favors one target can still pass, so pair this with the swap and twin tests (P91). A proposal is drafted for review in a separate draft pull request.
+- **Proposed fix:** Do not credit raw wear unless it is capped like energy. Record cost and residue for the target and for a matched stranger, and credit extra cost only when it is specific to the target. A script that favors one target can still pass, so pair this with the swap and twin tests (P91). A proposal is drafted for review in draft [PR #7](https://github.com/aresmerrell/Paradox-Identity-Framework/pull/7) (branch `pif-3.6-target-specific`, not merged): an optional `target_specificity` row key and an opt-in gate that caps PATIENT at COIN when the provided excess is not target-specific; with the key absent, all 31 species-table rows score as in 3.5.
 - **Overlaps:** P66 (residue target specificity), P68 (cost attribution), P84 (scripted controller and cost rubric).
 - **Size:** Big.
-- **Status:** recorded — for Jarrod's review.
+- **Status:** approved by Jarrod on 2026-12-30; not yet implemented on main. Approval covers the patch entry only, not merging any pull request.
 - **Source:** Athena simulation sim05, Dec 30 2026; Athena's objection 1 in P84. Script and report: [`simulations/`](simulations/README.md).
 
 ## P91. Black-box bond tests separate run-formed bonds from scripts, up to an episodic mimic
@@ -1063,7 +1066,7 @@ Both formulas were missing from the relayed message. The following is **Athena's
 - **Proposed fix:** Record swap (with balanced partners), twin cross-fostering, dose-response and novel-cue results alongside the score, and use the swap and twin results as the check on target specificity (P90). Treat passing as evidence of history dependence, not of a self. *Decision for Jarrod:* whether these become part of the protocol.
 - **Overlaps:** P66, P84, P88, P90.
 - **Size:** Big.
-- **Status:** recorded — for Jarrod's review.
+- **Status:** approved by Jarrod on 2026-12-30; not yet implemented on main. Approval covers the patch entry only, not merging any pull request.
 - **Source:** Athena simulation sim06, Dec 30 2026; Gemini's proposed black-box tests. Script and report: [`simulations/`](simulations/README.md).
 
 ## P92. A declining partner separates reward-based from history-based attachment
@@ -1072,7 +1075,7 @@ Both formulas were missing from the relayed message. The following is **Athena's
 - **Proposed fix:** Consider a declining-target and unrecoverable-phase test, recorded with the swap and twin results. *Decision for Jarrod:* whether to add it.
 - **Overlaps:** P66, P84, P90, P91.
 - **Size:** Big.
-- **Status:** recorded — for Jarrod's review.
+- **Status:** approved by Jarrod on 2026-12-30; not yet implemented on main. Approval covers the patch entry only, not merging any pull request.
 - **Source:** Athena simulation sim07, Dec 30 2026; Jarrod's old-dog idea. Script and report: [`simulations/`](simulations/README.md).
 
 ## P93. Awareness of possible loss lowered care in value-maximizing agents, and evolution produced bonds but not persistence or anticipation
@@ -1081,7 +1084,7 @@ Both formulas were missing from the relayed message. The following is **Athena's
 - **Proposed fix:** Record this as evidence about which behaviors are hard to produce by value maximization or simple selection. No scoring change is proposed from this simulation alone.
 - **Overlaps:** P84, P91, P92.
 - **Size:** Big.
-- **Status:** recorded — for Jarrod's review.
+- **Status:** approved by Jarrod on 2026-12-30; not yet implemented on main. Approval covers the patch entry only, not merging any pull request.
 - **Source:** Athena simulation sim08, Dec 30 2026; Jarrod's comments on mortality and the unknown. Script and report: [`simulations/`](simulations/README.md).
 
 ## P94. Social worlds produced thieves and parasitic forces, and raw care spending scored unbonded evolved agents PATIENT
@@ -1091,7 +1094,7 @@ Both formulas were missing from the relayed message. The following is **Athena's
 - **Proposed fix:** See P90 and the draft pull request proposing the opt-in target-specific gate. *Decision for Jarrod:* whether to adopt it, and whether to continue the social simulations (for example with signaling).
 - **Overlaps:** P66, P68, P84, P90, P91.
 - **Size:** Big.
-- **Status:** recorded — for Jarrod's review.
+- **Status:** approved by Jarrod on 2026-12-30; not yet implemented on main. Approval covers the patch entry only, not merging any pull request.
 - **Source:** Athena simulations sim09 to sim12, Dec 30 2026; Jarrod's world settings; Gemini's comments on roving bandits, inheritance and reputation. Scripts and reports: [`simulations/`](simulations/README.md).
 
 ## P95. The behaviors that separated bond-like agents from fakes are Sky-Scraper behaviors, but no band rule reads the Sky-Scraper
@@ -1100,8 +1103,36 @@ Both formulas were missing from the relayed message. The following is **Athena's
 - **Proposed fix:** Review whether any band rule or recorded test should use Sky-Scraper evidence, together with the target-specific check (P90) and the black-box tests (P91). *Decision for Jarrod.*
 - **Overlaps:** P38, P47, P83, P90, P91, P92.
 - **Size:** Big.
-- **Status:** recorded — for Jarrod's review.
+- **Status:** approved by Jarrod on 2026-12-30; not yet implemented on main. Approval covers the patch entry only, not merging any pull request.
 - **Source:** Athena simulations sim02 to sim12, Dec 30 2026; Athena and Jarrod's conversation, Dec 30 2026.
+
+## P96. One binary signal became cheap talk and did not coordinate revolt
+- **Problem:** Sim13 added one meaningless binary signal to the sim12 kingdoms with inherited posts, police and revolt, in public, private and costly forms (3 runs per condition, 150 generations). The signal was cheap talk: 99.8% of public, 99.2% of private and 99.6% of costly farmer signals were not followed by a revolt from the sender in that step. Much of this is because revolt itself stayed rare, and the signal may have meant something else; public signals carried a little, uneven information about extortion. Forces did not clearly hunt signalers (late police excess +0.035 public, +0.003 private, +0.008 costly). Making the signal costly did not make it useful: late farmer signaling fell to 0.074, compared with 0.454 public and 0.416 private. No kingdom collapsed, and no condition met the stationary mutualism check. All 12 representative agents scored PATIENT, and individually 838 of 960 agents scored PATIENT (163, 233, 230 and 212 out of 240). The target-specific check removed all 12 representative false PATIENTs and all 838 individual PATIENTs.
+- **Why it matters:** Adding a signal did not solve the first-mover revolt trap from sim12. As in P94, raw care spending produced false PATIENTs, and the target-specific check removed them; this still does not show that the check separates chosen bonds from other partner-specific rules (see P97 and P98).
+- **Proposed fix:** Keep recording target-specific results as a check on general care spending, without reading the absence of false positives here as full validation. Treat signals as evidence of coordination only when the sender's later action follows the signal. *Decision for Jarrod:* whether to continue the signaling simulations.
+- **Overlaps:** P66, P90, P94, P97, P98.
+- **Size:** Big.
+- **Status:** approved by Jarrod on 2026-12-30; not yet implemented on main. Approval covers the patch entry only, not merging any pull request.
+- **Source:** Athena simulation sim13, Dec 30 2026. Script and report: [`simulations/sim13_signal.md`](simulations/sim13_signal.md).
+
+## P97. A scripted proximity-follower passes the full target-specific check, including swap and twin tests
+- **Problem:** Sim14 let farmers migrate between two kingdoms at low, medium or high cost, with and without revolt. Late migration was mostly undirected, and no condition produced mutualism; there were 6 collapses in 3,600 migration-condition lives. The target-specific check retained no evolved stay-behind PATIENTs and 24 of 816 evolved farmers in the return test. It removed the stubborn, general-social and optimizer controls. However, the scripted familiarity follower, which follows whoever it lived with, passed the full check in 816 of 816 return tests and in 268 stay tests. Its swap tests distinguish its familiar partner from a stranger, and twins that lived with different people each prefer their own partner. At medium and high cost it also stayed with a stranger in the stay test because of its fallback behavior, which is why its stay-test total is lower. Sim15 repeated this result: the proximity-follower retained 576 of 576 PATIENTs.
+- **Why it matters:** The preference was formed during the run, so requiring a run-formed preference does not rule this script out. Favoring the person one lived with is not the same as a chosen bond. The swap and twin tests reject indiscriminate staying and a fixed favorite, but not a script that implements the same dependence on co-residence.
+- **Proposed fix:** Treat the target-specific check, including swap and twin tests, as necessary but not sufficient. Add a separate test in which co-residence and shared reciprocated history point to different people (P98). *Decision for Jarrod:* whether to add this requirement before adopting the target-specific gate proposed in [draft PR #7](https://github.com/aresmerrell/Paradox-Identity-Framework/pull/7).
+- **Overlaps:** P66, P84, P90, P91, P94, P95, P98.
+- **Size:** Big.
+- **Status:** approved by Jarrod on 2026-12-30; not yet implemented on main. Approval covers the patch entry only, not merging any pull request.
+- **Source:** Athena simulation sim14, Dec 30 2026. Script and report: [`simulations/sim14_migration.md`](simulations/sim14_migration.md).
+
+## P98. The target-specific check rewards rigid consistency and drops history-dependent dual agents
+- **Problem:** Sim15 evolved dual agents with separate self-interest and bond drives (6 seeds, 576 agents). With the situation held constant, dual agents accepted a costly bond action 44.4% of the time after shared reciprocated history, 29.3% with a stranger, 27.8% with a mere co-resident and 23.5% with a partner that had burned them. Fixed-weight dual and coin-flip agents showed almost no history difference (shared minus stranger +0.007 and +0.002, against +0.151 for dual agents). When choosing whom to help, dual agents chose the history neighbor 39.5% and the co-resident 10.3%; the proximity-follower chose the co-resident 100%, and fixed-weight dual and coin-flip agents showed no clear preference between those choices. The target-specific check was inverted here: it retained 576 of 576 proximity-followers and only 4 of 576 dual agents (298 dual agents were PATIENT before the check). It also removed all 570 coin-flip PATIENTs and all 272 fixed-weight dual PATIENTs. The proximity-follower always and only pays for its co-resident, which was the partner used for PIF scoring. Dual agents sometimes paid for the stranger too (29.3%), and helped others depending on history. The check therefore rewards rigid, exclusive consistency toward the co-resident. This is relevant to the opt-in target-specific gate in [draft PR #7](https://github.com/aresmerrell/Paradox-Identity-Framework/pull/7).
+- **Why it matters:** A gate based only on this check could admit a proximity script while rejecting agents whose choices depend on the quality of their history with a particular person. These are population-level differences in toy agents designed with separate drives. Dual agents did not reliably favor vulnerable partners (+0.009), and a plain history-choice correlation did not separate them from the proximity-follower. Passing the new tests would still not establish an inner experience or rule out a more elaborate script.
+- **Proposed fix:** Before adopting the gate in [draft PR #7](https://github.com/aresmerrell/Paradox-Identity-Framework/pull/7), test it against dual agents and proximity-followers. Consider adding controlled history comparisons (shared, burned, co-resident and stranger, with the current situation held constant) and a chosen-versus-co-resident choice test, and scoring the person the agent actually has history with rather than assuming it is the co-resident. Use graded differences across histories instead of requiring exclusive help. Validate any thresholds on held-out agents. *Decision for Jarrod.*
+- **Additional proposed fix (approved by Jarrod on 2026-12-30):** Compute target-specificity conditional on paying. The current target-specific check averages excess over all decisions, so agents that often decline are penalized. Instead, among the costs an agent actually paid, check whether they went to the bonded partner rather than a stranger or a co-resident. This keeps the target-specific idea without punishing "no". Pair it with the history-dependence and chosen-neighbor tests from sim15. Open questions: the share is undefined if the agent paid nothing, and one or two payments can give an extreme share, so a minimum amount of evidence would be needed; compare partners under similar opportunities to help. Not implemented. *Jarrod approved the approach.*
+- **Overlaps:** P66, P84, P90, P91, P95, P97.
+- **Size:** Big.
+- **Status:** approved by Jarrod on 2026-12-30; not yet implemented on main. Approval covers the patch entry only, not merging any pull request.
+- **Source:** Athena simulation sim15, Dec 30 2026. Script and report: [`simulations/sim15_duality.md`](simulations/sim15_duality.md).
 
 ---
 
