@@ -1,0 +1,40 @@
+# PIF simulations
+
+Toy simulations run by Athena on Dec 30, 2026, to probe where PIF 3.5 and the PIF 3.6 draft can be fooled, and which tests separate agents that behave as if they care from scripts. Each simulation has a script and a plain-language report with the numbers. The findings are recorded in [`PIF_3.6_PATCHES.md`](../PIF_3.6_PATCHES.md) (P84 and P88 onward).
+
+**These are toy models, and several of the behaviors they show were built in by design.** For example, the learners in sim02 and sim03 were written to build history or to reinforce early preferences, the bonding rules in sim05 to sim07 were added by hand, the belief agents in sim04 were given their priors, and the answering rules for the interrogation tests were assigned by the experimenter. Where a result follows from how an agent was written, the report says so. None of these simulations measures consciousness, identity, or a felt bond. They test scoring rules and behavioral tests on small programs.
+
+## Simulations
+
+| Sim | Summary | Files |
+|---|---|---|
+| 01 | A short scripted controller with no learning reaches PATIENT by wasting energy (P84). | [`sim01_cheap_fake.py`](sim01_cheap_fake.py) |
+| 02 | Twin copies in slightly different environments: a fixed script stays identical to its twin, a learner drifts coherently; Jarrod's separate-interrogation test is matched by an event-log fake. | [`sim02_twin_drift.py`](sim02_twin_drift.py), [report](sim02_twin_drift.md) |
+| 03 | Twins in identical environments: lock-in learners settle on lasting, sometimes opposite preferences, and a script that picks a color once looks nearly the same after settling. | [`sim03_lockin.py`](sim03_lockin.py), [report](sim03_lockin.md) |
+| 04 | Gemini's cost rubric on the earlier fakes and on programmed-belief agents: it drops the tuned fake, but also honest learners if a cheaper actuator is assumed. | [`sim04_rubric_belief.py`](sim04_rubric_belief.py), [report](sim04_rubric_belief.md) |
+| 05 | Degradation and rollback: raw wear credited as sacrifice makes a mortal script PATIENT; comparing the familiar target with a matched stranger separates indiscriminate waste. | [`sim05_degradation.py`](sim05_degradation.py), [report](sim05_degradation.md) |
+| 06 | Gemini's four black-box bond tests (partner swap, dose-response, twin cross-fostering, novel cue): scripts fail, history agents pass, and an episodic/association mimic is the ceiling. | [`sim06_blackbox.py`](sim06_blackbox.py), [report](sim06_blackbox.md) |
+| 07 | Jarrod's old-dog test: a declining partner separates reward-based from history-based attachment; no agent anticipates the loss. | [`sim07_declining_target.py`](sim07_declining_target.py), [report](sim07_declining_target.md) |
+| 08 | Mortality awareness and evolution: knowing a partner can be lost made value-maximizing agents care less; bonds evolved, persistence and anticipation did not. | [`sim08_anticipation.py`](sim08_anticipation.py), [report](sim08_anticipation.md) |
+| 09 | Scarce-resource conflict with fighting, stealing, sharing, and markers: agents became thieves rather than going to war, and no groups formed. | [`sim09_conflict.py`](sim09_conflict.py), [report](sim09_conflict.md) |
+| 10 | Two medieval kingdoms with farmers and forces: forces preyed on their own farmers (roving bandits), and tribute disappeared. | [`sim10_kingdoms.py`](sim10_kingdoms.py), [report](sim10_kingdoms.md) |
+| 11 | Kingdom v2: inherited roles and land, then reputation; neither produced mutualism, and no kingdom collapsed. | [`sim11_kingdoms_v2.py`](sim11_kingdoms_v2.py), [report](sim11_kingdoms_v2.md) |
+| 12 | Kingdom v3: policing by forces and collective revolt by farmers; revolts faded as lone first movers, and no kingdom collapsed. | [`sim12_police_revolt.py`](sim12_police_revolt.py), [report](sim12_police_revolt.md) |
+
+## How to run
+
+From the repository root, with Python 3 and NumPy installed (`pip install numpy`):
+
+```
+python3 simulations/sim02_twin_drift.py
+```
+
+Each script imports `pif35` and `pif36` from the repository root and writes its raw output to `simulations/output/`, which is gitignored. The large raw output files are not kept in the repository. Later simulations import earlier ones, so keep all the scripts together in this folder.
+
+Approximate run times on a machine with 8 cores: sim02 about 1 minute, sim03 about 1 minute, sim04 under 1 minute, sim05 about 1 minute, sim06 under 1 minute, sim07 about 2 minutes, sim08 about 12 minutes, sim09 under 1 minute, sim10 under 1 minute, sim11 about 2 minutes, sim12 about 5 minutes.
+
+Notes on changes made for the repository:
+- Absolute sandbox paths were replaced with paths relative to the script, and raw output now goes to `simulations/output/`.
+- sim04 checks its recomputed values against the saved sim01, sim02, and sim03 outputs when those files are present, and skips that check when they are not.
+- sim07 reads the sim06 swap and twin results from `simulations/output/sim06_output.json` if sim06 has been run, and otherwise recomputes them.
+- sim09: the sandbox copy of the script multiplied the evolved care by 0.08 when mapping it to a PIF cost, which does not reproduce the saved sim09 output or the report's PIF bands. The factor was removed here, which reproduces the saved output apart from tiny floating-point differences.
