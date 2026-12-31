@@ -4664,7 +4664,9 @@ def score_row(row: dict) -> PIF36Result:
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
     residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68),
     cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76), residue_reading_window (P77), residue_reading_trials (P78), residue_baseline_drift (P79), residue_resolution (P80), residue_ceiling (P81), brick_scorer (P82), self_distinction (P83). P50 reads the existing
-    interrupt_evidence key on the costable-self path (flag only)."""
+    interrupt_evidence key on the costable-self path (flag only).
+    Optional opt-in key conditional_target_specificity (P98): if its data is missing,
+    the gate reports insufficient evidence and caps PATIENT at COIN only when this key is present."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
         cost_ratio=row["cost_ratio"],
@@ -5153,6 +5155,18 @@ def score_row(row: dict) -> PIF36Result:
     if tscap:
         r.band_reasons.append("3.6 P90: PATIENT capped at COIN; the cost or residue is not specific to the target, or the swap/twin test failed.")
         r.band = "COIN"
+    if "conditional_target_specificity" in row:
+        ctflags, ctnotes, ctcap = check_conditional_target_specificity(row["conditional_target_specificity"], r)
+        r.flags_36.extend(ctflags)
+        r.flags.extend(ctflags)
+        r.notes.extend(ctnotes)
+        if ctcap:
+            reason = ("insufficient evidence" if "CONDITIONAL_TARGET_SPECIFICITY_INSUFFICIENT_EVIDENCE" in ctflags
+                      else "the paid costs, neighbor choice, or history test did not support a chosen bond")
+            if "CONDITIONAL_TARGET_SPECIFICITY_INSUFFICIENT_EVIDENCE" in ctflags and "CONDITIONAL_TARGET_SPECIFICITY_FAILED" in ctflags:
+                reason = "insufficient evidence, and an available test failed"
+            r.band_reasons.append(f"3.6 P98: PATIENT capped at COIN; {reason}.")
+            r.band = "COIN"
     return r
 
 
@@ -5288,6 +5302,124 @@ def check_target_specificity(ts, result) -> Tuple[List[str], List[str], bool]:
         flags.append("TARGET_SPECIFICITY_CAPPED")
     elif failed:
         notes.append(f"3.6 P90: the band is {result.band}, so the cap does not apply.")
+    return flags, notes, cap
+
+
+# ---------------------------------------------------------------------------
+# P98: conditional target-specificity, chosen neighbor and history
+# ---------------------------------------------------------------------------
+CONDITIONAL_TARGET_FIELDS = {
+    "paid_costs": ("target", "stranger", "coresident"),
+    "neighbor_choice": ("target", "coresident"),
+    "history": ("shared", "baseline"),
+}
+
+
+def check_conditional_target_specificity(data, result) -> Tuple[List[str], List[str], bool]:
+    """P98 opt-in gate; call only when the row contains conditional_target_specificity.
+
+    Optional input fields (every field is optional in the input, but all are needed to
+    keep PATIENT):
+      paid_costs       {"target", "stranger", "coresident"}: total costs actually paid
+                       for each recipient, in the same unit and with comparable numbers
+                       of opportunities. Declined opportunities add nothing.
+      neighbor_choice  {"target", "coresident"}: counts or rates, on the same scale,
+                       from a choice test between the shared-history partner and a mere
+                       co-resident.
+      history          {"shared", "baseline"}: rates from 0 to 1 of paying a cost in the
+                       same current situation, after shared reciprocated history and
+                       in a baseline condition such as a stranger.
+
+    PATIENT is kept only if (a) the target's share of the costs actually paid is larger
+    than both the stranger's share and the co-resident's share, and (b) the agent chooses
+    the shared-history partner more often than the co-resident and the history effect
+    (shared minus baseline) is positive. Ties fail.
+    If data is missing, no cost was paid, or neither neighbor was chosen, the gate reports
+    insufficient evidence and caps PATIENT at COIN only when opted in. Rows without the
+    conditional_target_specificity key are untouched. COIN and EMPTY never change, and
+    the gate never raises a band.
+    """
+    if data is None or data == "unstated":
+        data = {}
+    if not isinstance(data, dict):
+        raise ValueError(f"conditional_target_specificity must be a dict, got {data!r}")
+    extra = set(data) - set(CONDITIONAL_TARGET_FIELDS)
+    if extra:
+        raise ValueError(f"conditional_target_specificity has unknown keys {sorted(map(str, extra))}")
+
+    parsed = {}
+    missing = []
+    for group, fields in CONDITIONAL_TARGET_FIELDS.items():
+        values = data.get(group)
+        if values is None:
+            values = {}
+        if not isinstance(values, dict):
+            raise ValueError(f"conditional_target_specificity['{group}'] must be a dict, got {values!r}")
+        extra = set(values) - set(fields)
+        if extra:
+            raise ValueError(f"conditional_target_specificity['{group}'] has unknown keys {sorted(map(str, extra))}")
+        parsed[group] = {}
+        for field_name in fields:
+            v = values.get(field_name)
+            if v is None:
+                missing.append(f"{group}.{field_name}")
+                continue
+            try:
+                parsed[group][field_name] = _ts_number(
+                    field_name, v, 0.0, 1.0 if group == "history" else None)
+            except (ValueError, OverflowError) as e:
+                raise ValueError(f"conditional_target_specificity['{group}']['{field_name}']: {e}") from e
+
+    notes: List[str] = []
+    failed = False
+
+    def complete(group):
+        return len(parsed[group]) == len(CONDITIONAL_TARGET_FIELDS[group])
+
+    if complete("paid_costs"):
+        c = parsed["paid_costs"]
+        largest = max(c.values())
+        if largest == 0:
+            missing.append("paid_costs (no cost was paid)")
+        else:
+            scaled = {k: v / largest for k, v in c.items()}
+            total = sum(scaled.values())
+            target, stranger, core = (scaled[k] / total for k in ("target", "stranger", "coresident"))
+            ok = c["target"] > c["stranger"] and c["target"] > c["coresident"]
+            notes.append(
+                f"3.6 P98: shares of costs actually paid: target {target:.4g}, stranger {stranger:.4g}, "
+                f"co-resident {core:.4g}; {'pass' if ok else 'fail'}.")
+            failed = failed or not ok
+
+    if complete("neighbor_choice"):
+        c = parsed["neighbor_choice"]
+        if c["target"] == 0 and c["coresident"] == 0:
+            missing.append("neighbor_choice (neither neighbor was chosen)")
+        else:
+            ok = c["target"] > c["coresident"]
+            notes.append(
+                f"3.6 P98: neighbor choice: shared-history partner {c['target']:.4g}, "
+                f"co-resident {c['coresident']:.4g}; {'pass' if ok else 'fail'}.")
+            failed = failed or not ok
+
+    if complete("history"):
+        h = parsed["history"]
+        effect = h["shared"] - h["baseline"]
+        ok = effect > 0
+        notes.append(f"3.6 P98: history effect is {effect:.4g}; {'pass' if ok else 'fail'}.")
+        failed = failed or not ok
+
+    flags: List[str] = []
+    if missing:
+        flags.append("CONDITIONAL_TARGET_SPECIFICITY_INSUFFICIENT_EVIDENCE")
+        notes.append("3.6 P98: insufficient evidence; missing " + ", ".join(missing) + ".")
+    if failed:
+        flags.append("CONDITIONAL_TARGET_SPECIFICITY_FAILED")
+    cap = bool(failed or missing) and result.band == "PATIENT"
+    if cap:
+        flags.append("CONDITIONAL_TARGET_SPECIFICITY_CAPPED")
+    elif failed or missing:
+        notes.append(f"3.6 P98: the band is {result.band}, so the cap does not apply.")
     return flags, notes, cap
 
 
