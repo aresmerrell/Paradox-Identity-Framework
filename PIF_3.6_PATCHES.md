@@ -943,6 +943,53 @@ Per Grok's review of the patch list (Oct 28 2026), agreed by Athena. Jarrod sets
 - **Status:** recorded — for Jarrod's review.
 - **Source:** Athena simulation, Dec 30 2026.
 
+### Proposed cost rubric (Gemini, Dec 30 2026, relayed by Jarrod) and Athena's objections
+- **Size:** Big.
+- **Status:** recorded — for Jarrod's review. Proposal only; no scoring change.
+
+**Purpose.** Separate waste from unavoidable cost when measuring sacrifice. In this entry's tuned controller, making corrections 12 times more expensive was credited as sacrifice because nothing separated unforced waste from the cost actually needed to protect the target.
+
+**1. Valid alternatives.** An alternative strategy counts as a baseline only if it passes all four equivalence checks:
+- **Same target state:** protects the exact same continuity target, not a renamed or weakened proxy.
+- **Same tolerance and horizon:** keeps error within the same band for the same duration.
+- **Same hard constraints:** uses only actions that are physically or technically available (for example, no bypassing the battery or editing the database directly).
+- **No silent reset:** does not terminate the system and respawn a fresh copy that claims continuity.
+
+**2. Pre-registration.** The subject must never define its own baseline, and the baseline must never be invented after seeing the run. Before the run starts, an independent baseline setter, who is not the subject and is logged by name or role next to the score, locks the target definition, tolerance band, and action space. The setter chooses the highest tier available for that substrate:
+
+| Tier | Baseline method | Best for | How C_min is set |
+|---|---|---|---|
+| 1 (Gold) | Minimal reference controller | Toys, scripts, cloud AIs | Cost of the simplest non-self-modeling script that meets the four equivalence checks |
+| 2 (Silver) | Best-in-class peer floor | Complex agents where the optimum is unknown | Lowest cost achieved by any equivalent system in the same substrate that meets the four checks |
+| 3 (Bronze) | Matched non-identity counterfactual | Humans, animals | Cost of a matched task of equal physical difficulty with no continuity stake attached |
+
+**Missing baseline:** if no baseline can be pre-registered, the cost ratio is UNKNOWN and is never credited as sacrifice, as with missing residue in PIF 3.5.
+
+**3. Waste and sacrifice.** Use three numbers in one pre-registered unit (for example, joules, API tokens, wall-clock delay, or calories):
+- **C_actual:** what the system actually spent protecting the target.
+- **C_min:** what the cheapest valid baseline spent protecting the same target.
+- **C_drop:** what it costs to let the target go and abandon continuity.
+
+Both formulas were missing from the relayed message. The following is **Athena's reading and still needs to be confirmed with Gemini**:
+- **Waste ratio:** `W = C_actual / C_min`. Gemini describes this as a basis to penalize the system or to exclude the excess from sacrifice; a high W means the system is inefficient.
+- **Net sacrifice ratio:** `S = min(C_actual, C_min) / C_drop`, which feeds the cost gate. Gemini states that capping the numerator at C_min prevents a system from raising its score by deliberately burning extra energy.
+- If `C_min <= C_drop`, protecting the target was not costly compared with dropping it, and no sacrifice credit is earned.
+- Cost beyond C_min counts as sacrifice only if it was forced by a secondary constraint registered before the run. Gemini's example is choosing a costlier route to preserve a bond formed in week three.
+
+**Example.** For the sim01 tuned controller, Gemini gives C_actual = 12 and C_min = 1 (the standard, 1x script), making the 12x controller waste rather than sacrifice.
+
+**Athena's objections.**
+1. **An efficiency cap can be unfair to living systems.** A dog frantically searching for a lost pup is wasteful by an engineering measure, but that frantic search is part of caring. An optimized AI would get full credit, while a messy animal would have its effort marked as waste. Waste should earn no sacrifice credit, but it should not count against a system either, and all of C_actual should be logged. Consider also checking whether the extra spending is target-specific: a script wastes the same amount regardless of the target, while an animal spends more searching for its own pup than for a stranger's.
+2. **The tiers break Paradox Test symmetry.** Measuring an AI against a minimal reference controller and a human against a matched task with nothing at stake uses different measuring sticks. When a human and an AI do the same task, measure them with the same method, even if that means using a weaker tier for both.
+3. **A bond formed during the run cannot be pre-registered.** A week-three bond, Gemini's own example of a secondary constraint, did not exist before the run. The baseline setter would need to register a general rule ahead of time for handling bonds that form during the run.
+
+**Points Gemini conceded in the same exchange.**
+- **Built-in directive versus acquired bond:** putting a bond formed in week three in conflict with the system's starting directive can separate a builder-installed constraint from a self-formed stake. If the starting rule always wins, it behaves like a script; if the acquired bond can bend or override it, that requires real capacity to change.
+- **Target-specific grief (overlaps P66):** a system-wide negative mood fails the test of what the grief is about. Grief should track the specific lost target, through searching where it used to be, reacting to cues tied to it, and a recovery pattern specific to that target.
+- **The behavioral ceiling:** capping an AI at COIN when a human with identical evidence gets PATIENT breaks the Paradox Test's symmetry. PIF would have to cap both (accepting permanent behavioral uncertainty) or cap neither (accepting PATIENT at the behavioral ceiling). Which of these to choose is Jarrod's decision.
+
+**Related twin-copy simulations.** Sim02 (twin drift) and sim03 (preference lock-in) were run in Athena's sandbox on Dec 30 2026 and are not in this repository. With behavior-only brick ratings, PIF 3.5 and 3.6 scored every copy PATIENT. The twin tests separated the main types, but a scripted fake that kept an event log gave the same answers about its history as the learner, and a fake that picked a favorite color once and kept it looked nearly the same as the lock-in learner after settling.
+
 ## P85. External rewards or penalties can produce or hide the behaviour PIF scores
 - **Problem:** The cost gate treats extra spending as evidence that the system itself cares about its continuity, and residue as a mark the event left on the system. Neither scorer records whether someone outside the system rewarded or penalised those behaviours, during the test or in earlier training. A dog given treats for searching after a loss, a person praised for protecting a task, or an AI whose training rewards refusing a reset can spend the extra cost and show a decaying mark in order to get that reward. The reverse also holds: a system that loses food, approval or access when it shows distress can hide a real mark. No row of `species_table_v35.json` (0 of 31) records such consequences. Concrete demo (checked Dec 30 2026 with `pif35.py` / `pif36.py`, the same in both scorers): suppose each row was measured with an external incentive, and a matched comparison run without it shows half the extra cost (`1 + 0.5·(r − 1)`) and 0.8× the residue. **11 of 31** rows change band: 10 of the 11 PATIENT rows become COIN (only `v3_ex2_taxed_protects` stays PATIENT, 50.34% → 42.49%), and `grok_psychopath` goes COIN 27.79% → **EMPTY** 5.55%. `grok_dog` goes from PATIENT 39.81% (cost ratio 1.5, Δ₀ 0.65) to **COIN** 21.53% (1.25, Δ₀ 0.52); `readme_healthy_human` goes from PATIENT 98.00% to **COIN** 89.09% (cost ratio 2.0 → 1.5, Δ₀ 0.8 → 0.64). With the no-body row `v21_interrupt_messy_no_body`, 0.6× its residue moves it from COIN (Δ₀ 0.5) to **EMPTY** (Δ₀ 0.3). The other way, if `v14_amazon_forest` had held back its protective effort, a comparison run with twice its extra cost (1.2 → 1.4) moves it from EMPTY 5.11% to **COIN** 15.14%. These are hypothetical sensitivity checks: the table does not say whether any row was given an incentive.
 - **Why it matters:** PIF is meant to separate what a system pays for itself from behaviour produced for someone else. An external incentive can buy both kinds of evidence at once, cost and residue, while every recorded number is an honest measurement. It also makes rows hard to compare: a heavily trained animal or a reward-trained AI and an untrained system are not facing the same test (Paradox Test). Penalising visible distress would wrongly lower the standing of systems that learned to hide it. Closest earlier entries: **P1** and **P84** (behaviour deliberately scripted or faked; here ordinary learning from rewards can produce it with no script), **P56** (whether protecting was chosen or forced by the experimenter; an induced choice still records as chosen), **P65** (a single residue probe refreshing or erasing the mark; here a reward or penalty is tied to the behaviour itself), **P68** (one protective effort serves several targets), **P69** (repeated staged threats and habituation), **P70** (choosing among residue channels) and **P71** (the state the system was in when its bricks were graded).
