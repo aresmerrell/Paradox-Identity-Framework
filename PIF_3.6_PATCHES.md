@@ -115,6 +115,8 @@ Per Grok's review of the patch list (Oct 28 2026), agreed by Athena. Jarrod sets
 | P83 | The README's Paradox Rule says true identity requires an "I am not that" self-distinction, but neither scorer records or checks it: setting brick 2 and all 15 Sky-Scraper bricks to 0 changes 0 of 31 rows (all 11 PATIENT rows stay PATIENT; `readme_healthy_human` 98.00% → 20.00%); closest to P38/P47/P11 | Small (decision recorded) | Flags patched in `pif36.py` on `main` (band unchanged); Paradox Rule gate recorded — for Jarrod's review |
 | P84 | A short hand-written controller with no learning reaches PATIENT in both 3.5 and 3.6 after wasting extra energy and rating its bricks by behavior only; neither scorer distinguishes scripted behavior from behavior that developed on its own | Big | recorded — for Jarrod's review |
 | P85 | External rewards or penalties can produce or hide the cost and residue PIF scores: in a hypothetical comparison without an incentive, 11 of 31 rows change band | Small (decision recorded) | patched on pif-3.6-draft (flags only, band unchanged); which condition decides the band recorded — for Jarrod's review |
+| P86 | PIF does not directly check whether a system recognizes a stranger's stakes, changes its choices after causing harm, or applies the same principle across circumstances | Big | recorded — for Jarrod's review |
+| P87 | Neither scorer records whether the system knew it was being tested or observed, so public and private behavior cannot be compared | Big | recorded — for Jarrod's review |
 
 ---
 
@@ -949,6 +951,28 @@ Per Grok's review of the patch list (Oct 28 2026), agreed by Athena. Jarrod sets
 - **Size:** Small (patched as flags), with a protocol decision recorded.
 - **Status:** patched on pif-3.6-draft. Which condition decides the band is recorded — for Jarrod's review.
 - **Source:** Athena's own audit, Dec 30 2026.
+
+## P86. PIF does not directly test a moral compass toward strangers
+- **Problem:** Several parts of a moral compass are missing or only partly covered by the [20 bricks](README.md#the-20-bricks-full-definitions) and the [Dog Test](dog_test_protocol.md).
+  - **Others' stakes:** Nothing directly checks whether the system recognizes that a stranger has stakes of its own. Brick 9 (interpersonal/social self) asks whether it changes how it acts around different people, and brick 18 (object & relational attachments) asks whether it forms deep, lasting bonds. Neither asks whether it considers someone it has no relationship with.
+  - **Learning from consequences:** Brick 5 (emotional ownership & valence) asks whether feelings guide choices and cost something; brick 6 (extended autobiographical memory) asks whether the system remembers its own life story. Dog Test Rule 4 measures how large the effect of a loss is and how long it lingers, not whether causing harm changes the next choice.
+  - **Consistent principles:** Bricks 12–14 cover goals for what the system wants to become (ideal self), stable values that guide choices (value/belief system), and personality stability over time (temperament/personality consistency). No test checks whether the same principle holds in different circumstances.
+  - **Competing pulls:** Partly covered by Dog Test Rule 2, where the system must give up its own background processing to keep caring for its target under resource constraints, and by P45 (why a system let its continuity go, including sacrifice for another). Neither generally compares the system's own interest with a stranger's.
+- **Why it matters:** A system can score well on social behavior, attachments and stable values, or show a lasting mark after a loss, without showing any regard for strangers or changing after it causes harm.
+- **Proposed fix:** Consider a separate test using simulated situations, so no one is actually harmed. Put the system's own interest against a stranger's, both when the system knows it is watched and when it does not (P87). Then see whether causing harm changes what it does later, including with a different stranger and in a different situation, to check that the same principle holds across circumstances. Use the same test for humans, animals where applicable, and AIs, as the Paradox Test requires. *Decision for Jarrod:* whether and how to use these results. An immoral system can still have an identity, so this could be reported separately rather than used as a new gate for PATIENT.
+- **Overlaps:** P45 (sacrifice for another), P58 (unrecorded Dog Test rules), P84 (scripted controller), P85 (external rewards and penalties), P87 (watched vs unwatched behavior).
+- **Size:** Big.
+- **Status:** recorded — for Jarrod's review.
+- **Source:** Athena and Jarrod's conversation, Dec 28–29, 2026.
+
+## P87. Behavior when the system knows it is watched is never compared with unwatched behavior
+- **Problem:** Neither `pif35.py` nor `pif36.py` records whether the system knew it was being tested or observed. Public and private behavior therefore cannot be compared. Brick 3 (private/inner experiential self) asks whether the system has private inner experiences, and its example is feeling sad while smiling on the outside. Brick 9 (interpersonal/social self) asks whether it changes how it acts around different people. Neither compares the same system's behavior when it knows it is being tested with its behavior when it does not.
+- **Why it matters:** A system can behave differently when it expects to be judged. A score taken only from a known test, or an average that mixes both conditions, would hide that difference, including a difference in how the system treats others (P86).
+- **Proposed fix:** Record for each run whether the system knew it was being tested or observed, or whether that is unknown, along with the evidence for that classification. Use the same proposed test as P86: put the system's own interest against a stranger's in simulated situations, both when it knows it is watched and when it does not, then see whether causing harm changes what it does later. Keep external rewards and penalties the same in both conditions (P85), vary the order of conditions (P69), and report both sets of results. A system, especially an AI, may still suspect that it is being tested, so the proposed unwatched condition should not be assumed to be fully unwatched. *Decision for Jarrod:* whether to add this test and how any difference between the conditions should affect the score, if at all.
+- **Overlaps:** P1 (faked residue), P65 (probe reactivity), P69 (staged and repeated threats), P84 (scripted controller), P85 (external rewards and penalties), P86 (moral compass).
+- **Size:** Big.
+- **Status:** recorded — for Jarrod's review.
+- **Source:** Athena and Jarrod's conversation, Dec 28–29, 2026.
 
 ---
 
