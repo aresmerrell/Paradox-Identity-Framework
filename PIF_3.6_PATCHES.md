@@ -128,6 +128,11 @@ Per Grok's review of the patch list (Oct 28 2026), agreed by Athena. Jarrod sets
 | P96 | One binary signal became cheap talk and did not coordinate revolt; the target-specific check removed all false PATIENTs | Big | approved by Jarrod on 2026-12-30; not yet implemented on main |
 | P97 | A scripted proximity-follower passes the full target-specific check, including swap and twin tests | Big | approved by Jarrod on 2026-12-30; not yet implemented on main |
 | P98 | The target-specific check rewards rigid consistency and drops history-dependent dual agents | Big | approved by Jarrod on 2026-12-30; not yet implemented on main |
+| P99 | The history effect reversed in kingdoms, and the P98 gate did not separate dual agents from controls | Big | recorded — for Jarrod's review |
+| P100 | Removing programmed bricks changed a toy agent's caring signature unevenly; three bricks were not tested | Record only | recorded — for Jarrod's review |
+| P101 | PIF bands did not separate a display-only grief fake from caring agents | Big | recorded — for Jarrod's review |
+| P102 | Shared marks needed punishment to change behavior | Record only | recorded — for Jarrod's review |
+| P103 | A built-in belief held behavior steady only while random disasters reinforced it | Big | recorded — for Jarrod's review |
 
 ---
 
@@ -1133,6 +1138,51 @@ Both formulas were missing from the relayed message. The following is **Athena's
 - **Size:** Big.
 - **Status:** approved by Jarrod on 2026-12-30; not yet implemented on main. Approval covers the patch entry only, not merging any pull request.
 - **Source:** Athena simulation sim15, Dec 30 2026. Script and report: [`simulations/sim15_duality.md`](simulations/sim15_duality.md).
+
+## P99. The history effect reversed in the kingdom world, and the P98 gate did not separate dual agents from controls
+- **Problem:** In sim16, dual agents evolved in kingdoms with police, revolt and migration (4 seeds). In controlled probes they helped the shared-history partner 29.1% of the time and a stranger 46.0%, reversing sim15. Only one of four seeds showed a positive history effect. Dual agents still declined more often when self-interest was stronger than the bond drive. Out of 272 agents per type, the P98 gate in draft PR #7 kept 30 dual agents, 30 fixed-weight dual agents and 21 coin-flip agents; it kept 0 proximity-followers. A noise-threshold variant reduced these to 12 dual agents, 8 fixed-weight dual agents and 6 coin-flip agents. In sim17, a separate world with kings and wars, dual agents again showed little history effect on average, while single-drive learners that track familiarity showed a clearer one.
+- **Why it matters:** The P98 result in sim15 did not carry over to these worlds. A gate that asks for a positive history effect will miss agents that evolved a negative association with familiar neighbors. The possible explanation that sim16 gave less direct benefit for helping was not tested. Four seeds is a small sample, and both worlds are toy models.
+- **Proposed fix:** Keep draft PR #7 on hold. Before validating any noise threshold, test the gate in more than one environment, including one where helping neighbors pays directly. Measure the direction of the history effect rather than assuming it is always positive. *Decision for Jarrod.*
+- **Overlaps:** P84, P90, P94, P97, P98.
+- **Size:** Big.
+- **Status:** recorded — for Jarrod's review.
+- **Source:** Athena simulation sim16 and sim17, Dec 30 2026. [sim16](simulations/sim16_dual_kingdoms.md), [sim17](simulations/sim17_kings_war.md).
+
+## P100. Removing programmed bricks changed a toy agent's caring signature unevenly
+- **Problem:** Sim18 switched off each of 17 modeled bricks and every pair of them, across six seeds. Only removing brick 9 (social self) eliminated one part of the average caring signature; removing bricks 8, 13, 16 or 18 weakened it. Bricks 3 (private inner self), 5 (emotional ownership and valence) and 7 (narrative self) were not modeled and were not tested. A separate narrative literature review of alexithymia, severe amnesia and depersonalization found that people with these conditions can still retain particular attachments and moral judgments, while some show changes in the strength or expression of caring.
+- **Why it matters:** The result depends partly on how the bricks were wired: only bricks 9, 14 and 15 were rated as clean functional mappings, and several bricks were built to respond to shared history. Removing a programmed mechanism does not show how much identity or consciousness would remain.
+- **Proposed fix:** Treat brick-removal results as tests of this implementation only. Improve the mapping of the bricks, and test removals in more than one world, before drawing conclusions about which PIF bricks are necessary. Use the literature review only as a partial comparison, since none of the human conditions removes a brick completely.
+- **Overlaps:** P2, P95, P99.
+- **Size:** Record only.
+- **Status:** recorded — for Jarrod's review.
+- **Source:** Athena simulation sim18, Dec 30 2026. [sim18](simulations/sim18_brick_ablation.md), [human literature review](simulations/human_brick_knockouts.md).
+
+## P101. PIF bands did not separate a display-only grief fake from caring agents
+- **Problem:** Sim19 added functional fear, grief and warmth states to agents whose partner could decline (6 runs per ecology, 3 ecologies). The display-only fake showed grief-like output (display 1.0 in the unrecoverable phase) but made exactly the same choices as the agents whose emotion states were zeroed. In the joint ecology, PIF 3.5 and PIF 3.6 both scored the emotion, zeroed, fast-decay and display-only variants PATIENT in 6 of 6 runs. Agents without emotion states anticipated decline more strongly (+0.212 with emotion states, +0.286 without) and gave more care during the unrecoverable phase (0.039 versus 0.157 per hour).
+- **Why it matters:** A displayed emotional response is not evidence that the response affects choices. Here, even the costly behavior did not distinguish the display-only fake, and no variant directed more care to its bonded partner than to a stranger in the joint ecology. The cost scale was adapted for this simulation, so the bands are only a rough comparison.
+- **Proposed fix:** Do not use displayed emotion as evidence of caring. Compare costly choices directed at the bonded partner with choices directed at strangers and others, including cases where continuing to care has no benefit, before crediting an emotional display. *Decision for Jarrod.*
+- **Overlaps:** P1, P84, P90, P91, P92, P93, P98.
+- **Size:** Big.
+- **Status:** recorded — for Jarrod's review.
+- **Source:** Athena simulation sim19, Dec 30 2026. [sim19](simulations/sim19_emotion.md).
+
+## P102. Shared marks needed punishment to change behavior
+- **Problem:** Sim20 gave agents initially meaningless marks, with teaching across generations and costly punishment (6 seeds). Shared marks emerged in all six seeds of the full condition. Teaching was needed for marks to become widely shared, and punishment was needed for the marks to change behavior. The full condition lost many agents early, but late in the run it had the fewest premature deaths and the highest health of the conditions tested. Across the whole run it still had more premature deaths than every control except no teaching.
+- **Why it matters:** Agreement on a signal is not the same as a rule that changes behavior. The content of these rules was only partly emergent: agents were built to punish marks associated with losses to themselves or their kin. Marks applied to action types, so no separate rule for kin versus strangers could form.
+- **Proposed fix:** When studying rules that agents create themselves, measure both agreement on the signal and changes in behavior, including behavior when nobody is watching. Report early costs and whole-run costs separately from later outcomes, and state which reactions were built in.
+- **Overlaps:** P86, P87, P96.
+- **Size:** Record only.
+- **Status:** recorded — for Jarrod's review.
+- **Source:** Athena simulation sim20, Dec 31 2026. [sim20](simulations/sim20_norms.md).
+
+## P103. A built-in belief held behavior steady only while random disasters reinforced it
+- **Problem:** Sim21 compared a kingdom given a fixed written rule and a belief in an unseen watcher with a kingdom that formed shared marks as in sim20 (5 seeds). The watcher never punished anyone, and disasters were random. When disasters could raise belief, belief rose from 0.439 to about 0.92. Without disasters, or when disasters could not update belief, belief fell to nearly zero and the faith kingdom's late behavior was no better than the other kingdom's. With sustained belief, early premature deaths averaged 1.8 versus 15.8 in the marks kingdom, and violation rates were 0.225 when watched and 0.229 when unwatched. The marks kingdom's rates were 0.321 and 0.384. After disasters, believers punished about 628 times per run, about 11 of them against agents that had not recently violated.
+- **Why it matters:** Consistent behavior when unwatched can come from a built-in fear of punishment. Most of the mechanism was designed in advance: the written rule, the effect of belief on choices, belief rising after disasters, and scapegoating. The faith kingdom also did not use ordinary neighbor punishment. The test of whether a fixed rule could adapt during a shortage was inconclusive because few agents took from hoarders.
+- **Proposed fix:** Separate scored behavior when unwatched from the reason for it, by testing whether the behavior persists when the source of expected punishment is removed. In future runs, let agents create their own rules and beliefs from experience. This simulation did not test whether belief lets a group grow beyond the size where neighbors can watch each other.
+- **Overlaps:** P85, P86, P87, P102.
+- **Size:** Big.
+- **Status:** recorded — for Jarrod's review.
+- **Source:** Athena simulation sim21, Dec 31 2026. [sim21](simulations/sim21_faith.md).
 
 ---
 
