@@ -20,6 +20,9 @@ Toy simulations run by Athena on Dec 30, 2026, to probe where PIF 3.5 and the PI
 | 10 | Two medieval kingdoms with farmers and forces: forces preyed on their own farmers (roving bandits), and tribute disappeared. | [`sim10_kingdoms.py`](sim10_kingdoms.py), [report](sim10_kingdoms.md) |
 | 11 | Kingdom v2: inherited roles and land, then reputation; neither produced mutualism, and no kingdom collapsed. | [`sim11_kingdoms_v2.py`](sim11_kingdoms_v2.py), [report](sim11_kingdoms_v2.md) |
 | 12 | Kingdom v3: policing by forces and collective revolt by farmers; revolts faded as lone first movers, and no kingdom collapsed. | [`sim12_police_revolt.py`](sim12_police_revolt.py), [report](sim12_police_revolt.md) |
+| 13 | One binary signal in the kingdoms: signals became cheap talk, costly signals faded, and no kingdom collapsed (P96). | [`sim13_signal.py`](sim13_signal.py), [report](sim13_signal.md) |
+| 14 | Migration between kingdoms: late movement was mostly undirected; a scripted agent that follows whoever it lived with passes the full target-specific check (P97). | [`sim14_migration.py`](sim14_migration.py), [report](sim14_migration.md) |
+| 15 | Competing self-interest and bond drives: history and chosen-versus-co-resident tests separate dual agents from controls, while the target-specific check retains proximity-followers and drops almost all dual agents (P98). | [`sim15_duality.py`](sim15_duality.py), [report](sim15_duality.md) |
 
 ## How to run
 
@@ -31,10 +34,11 @@ python3 simulations/sim02_twin_drift.py
 
 Each script imports `pif35` and `pif36` from the repository root and writes its raw output to `simulations/output/`, which is gitignored. The large raw output files are not kept in the repository. Later simulations import earlier ones, so keep all the scripts together in this folder.
 
-Approximate run times on a machine with 8 cores: sim02 about 1 minute, sim03 about 1 minute, sim04 under 1 minute, sim05 about 1 minute, sim06 under 1 minute, sim07 about 2 minutes, sim08 about 12 minutes, sim09 under 1 minute, sim10 under 1 minute, sim11 about 2 minutes, sim12 about 5 minutes.
+Approximate run times on a machine with 8 cores: sim02 about 1 minute, sim03 about 1 minute, sim04 under 1 minute, sim05 about 1 minute, sim06 under 1 minute, sim07 about 2 minutes, sim08 about 12 minutes, sim09 under 1 minute, sim10 under 1 minute, sim11 about 2 minutes, sim12 about 5 minutes, sim13 about 2 minutes, sim14 about 4 minutes, sim15 under 1 minute.
 
 Notes on changes made for the repository:
 - Absolute sandbox paths were replaced with paths relative to the script, and raw output now goes to `simulations/output/`.
 - sim04 checks its recomputed values against the saved sim01, sim02, and sim03 outputs when those files are present, and skips that check when they are not.
 - sim07 reads the sim06 swap and twin results from `simulations/output/sim06_output.json` if sim06 has been run, and otherwise recomputes them.
 - sim09: the sandbox copy of the script multiplied the evolved care by 0.08 when mapping it to a PIF cost, which does not reproduce the saved sim09 output or the report's PIF bands. The factor was removed here, which reproduces the saved output apart from tiny floating-point differences.
+- sim14: optional smoke-test output also goes to `simulations/output/`. The original sandbox output had an extra supplementary summary calculated afterward from the same runs; a normal run writes the settings, summary and runs.
