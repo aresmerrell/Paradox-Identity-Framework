@@ -125,6 +125,9 @@ Per Grok's review of the patch list (Oct 28 2026), agreed by Athena. Jarrod sets
 | P93 | Knowing a partner can be lost lowered care in value-maximizing agents, and a known date lowered care near the end; evolution produced partner-specific bonds but not persistence or anticipation | Big | recorded — for Jarrod's review |
 | P94 | Conflict and medieval-kingdom worlds produced thieves and parasitic forces, not mutualism; raw care spending scored almost all evolved agents PATIENT without partner-specific bonds, and the target-specific check removed all of those PATIENTs | Big | recorded — for Jarrod's review |
 | P95 | The behaviors that separated bond-like agents from fakes are Sky-Scraper-type behaviors, but no PIF band rule reads the Sky-Scraper | Big | recorded — for Jarrod's review |
+| P96 | One binary signal became cheap talk and did not coordinate revolt; the target-specific check removed all false PATIENTs | Big | recorded — for Jarrod's review |
+| P97 | A scripted proximity-follower passes the full target-specific check, including swap and twin tests | Big | recorded — for Jarrod's review |
+| P98 | The target-specific check rewards rigid consistency and drops history-dependent dual agents | Big | recorded — for Jarrod's review |
 
 ---
 
@@ -1102,6 +1105,33 @@ Both formulas were missing from the relayed message. The following is **Athena's
 - **Size:** Big.
 - **Status:** recorded — for Jarrod's review.
 - **Source:** Athena simulations sim02 to sim12, Dec 30 2026; Athena and Jarrod's conversation, Dec 30 2026.
+
+## P96. One binary signal became cheap talk and did not coordinate revolt
+- **Problem:** Sim13 added one meaningless binary signal to the sim12 kingdoms with inherited posts, police and revolt, in public, private and costly forms (3 runs per condition, 150 generations). The signal was cheap talk: 99.8% of public, 99.2% of private and 99.6% of costly farmer signals were not followed by a revolt from the sender in that step. Much of this is because revolt itself stayed rare, and the signal may have meant something else; public signals carried a little, uneven information about extortion. Forces did not clearly hunt signalers (late police excess +0.035 public, +0.003 private, +0.008 costly). Making the signal costly did not make it useful: late farmer signaling fell to 0.074, compared with 0.454 public and 0.416 private. No kingdom collapsed, and no condition met the stationary mutualism check. All 12 representative agents scored PATIENT, and individually 838 of 960 agents scored PATIENT (163, 233, 230 and 212 out of 240). The target-specific check removed all 12 representative false PATIENTs and all 838 individual PATIENTs.
+- **Why it matters:** Adding a signal did not solve the first-mover revolt trap from sim12. As in P94, raw care spending produced false PATIENTs, and the target-specific check removed them; this still does not show that the check separates chosen bonds from other partner-specific rules (see P97 and P98).
+- **Proposed fix:** Keep recording target-specific results as a check on general care spending, without reading the absence of false positives here as full validation. Treat signals as evidence of coordination only when the sender's later action follows the signal. *Decision for Jarrod:* whether to continue the signaling simulations.
+- **Overlaps:** P66, P90, P94, P97, P98.
+- **Size:** Big.
+- **Status:** recorded — for Jarrod's review.
+- **Source:** Athena simulation sim13, Dec 30 2026. Script and report: [`simulations/sim13_signal.md`](simulations/sim13_signal.md).
+
+## P97. A scripted proximity-follower passes the full target-specific check, including swap and twin tests
+- **Problem:** Sim14 let farmers migrate between two kingdoms at low, medium or high cost, with and without revolt. Late migration was mostly undirected, and no condition produced mutualism; there were 6 collapses in 3,600 migration-condition lives. The target-specific check retained no evolved stay-behind PATIENTs and 24 of 816 evolved farmers in the return test. It removed the stubborn, general-social and optimizer controls. However, the scripted familiarity follower, which follows whoever it lived with, passed the full check in 816 of 816 return tests and in 268 stay tests. Its swap tests distinguish its familiar partner from a stranger, and twins that lived with different people each prefer their own partner. At medium and high cost it also stayed with a stranger in the stay test because of its fallback behavior, which is why its stay-test total is lower. Sim15 repeated this result: the proximity-follower retained 576 of 576 PATIENTs.
+- **Why it matters:** The preference was formed during the run, so requiring a run-formed preference does not rule this script out. Favoring the person one lived with is not the same as a chosen bond. The swap and twin tests reject indiscriminate staying and a fixed favorite, but not a script that implements the same dependence on co-residence.
+- **Proposed fix:** Treat the target-specific check, including swap and twin tests, as necessary but not sufficient. Add a separate test in which co-residence and shared reciprocated history point to different people (P98). *Decision for Jarrod:* whether to add this requirement before adopting the target-specific gate proposed in [draft PR #7](https://github.com/aresmerrell/Paradox-Identity-Framework/pull/7).
+- **Overlaps:** P66, P84, P90, P91, P94, P95, P98.
+- **Size:** Big.
+- **Status:** recorded — for Jarrod's review.
+- **Source:** Athena simulation sim14, Dec 30 2026. Script and report: [`simulations/sim14_migration.md`](simulations/sim14_migration.md).
+
+## P98. The target-specific check rewards rigid consistency and drops history-dependent dual agents
+- **Problem:** Sim15 evolved dual agents with separate self-interest and bond drives (6 seeds, 576 agents). With the situation held constant, dual agents accepted a costly bond action 44.4% of the time after shared reciprocated history, 29.3% with a stranger, 27.8% with a mere co-resident and 23.5% with a partner that had burned them. Fixed-weight dual and coin-flip agents showed almost no history difference (shared minus stranger +0.007 and +0.002, against +0.151 for dual agents). When choosing whom to help, dual agents chose the history neighbor 39.5% and the co-resident 10.3%; the proximity-follower chose the co-resident 100%, and fixed-weight dual and coin-flip agents showed no clear preference between those choices. The target-specific check was inverted here: it retained 576 of 576 proximity-followers and only 4 of 576 dual agents (298 dual agents were PATIENT before the check). It also removed all 570 coin-flip PATIENTs and all 272 fixed-weight dual PATIENTs. The proximity-follower always and only pays for its co-resident, which was the partner used for PIF scoring. Dual agents sometimes paid for the stranger too (29.3%), and helped others depending on history. The check therefore rewards rigid, exclusive consistency toward the co-resident. This is relevant to the opt-in target-specific gate in [draft PR #7](https://github.com/aresmerrell/Paradox-Identity-Framework/pull/7).
+- **Why it matters:** A gate based only on this check could admit a proximity script while rejecting agents whose choices depend on the quality of their history with a particular person. These are population-level differences in toy agents designed with separate drives. Dual agents did not reliably favor vulnerable partners (+0.009), and a plain history-choice correlation did not separate them from the proximity-follower. Passing the new tests would still not establish an inner experience or rule out a more elaborate script.
+- **Proposed fix:** Before adopting the gate in [draft PR #7](https://github.com/aresmerrell/Paradox-Identity-Framework/pull/7), test it against dual agents and proximity-followers. Consider adding controlled history comparisons (shared, burned, co-resident and stranger, with the current situation held constant) and a chosen-versus-co-resident choice test, and scoring the person the agent actually has history with rather than assuming it is the co-resident. Use graded differences across histories instead of requiring exclusive help. Validate any thresholds on held-out agents. *Decision for Jarrod.*
+- **Overlaps:** P66, P84, P90, P91, P95, P97.
+- **Size:** Big.
+- **Status:** recorded — for Jarrod's review.
+- **Source:** Athena simulation sim15, Dec 30 2026. Script and report: [`simulations/sim15_duality.md`](simulations/sim15_duality.md).
 
 ---
 
