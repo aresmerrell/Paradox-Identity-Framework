@@ -26,7 +26,7 @@ This is the consolidated list of known weaknesses and fixes for PIF 3.6 (entries
 | **P3** | Free copying / free resets dodge the cost gate | VALID | active in pif36.py |
 | **P4** | Scores are static snapshots, not a live process | RECORD-ONLY | record-only |
 | **P5** | Cliff edges at the band thresholds | VALID | active in pif36.py |
-| **P6** | The dog reaches PATIENT only because Δ₀ is rounded | NEEDS DECISION | needs Jarrod's decision |
+| **P6** | The dog reaches PATIENT only because Δ₀ is rounded | RESEARCH IN PROGRESS | Jarrod, 2027-01-01: either could be right; still researching |
 | **P7** | The residue fit accepts data that is not a decay | VALID | active in pif36.py |
 | **P8** | Δ₀ can be extrapolated, or fitted from a too-short window | VALID | active in pif36.py |
 | **P9** | The "frozen" bound rejects real, slow grief | VALID | active in pif36.py |
@@ -130,7 +130,7 @@ This is the consolidated list of known weaknesses and fixes for PIF 3.6 (entries
 
 Each item below is a genuine rule or formula choice. None of these change scores in `pif36.py` until Jarrod decides.
 
-- **P6 — The dog reaches PATIENT only because Δ₀ is rounded:** Should Δ₀ be compared unrounded (dog becomes COIN) or formally rounded to 4 decimals (dog stays PATIENT)?
+- **P6 — The dog reaches PATIENT only because Δ₀ is rounded:** Should Δ₀ be compared unrounded (dog becomes COIN) or formally rounded to 4 decimals (dog stays PATIENT)? **Status (2027-01-01):** Research in progress. Jarrod said either could make sense, so no rule is chosen yet; the dog keeps its current result and the THRESHOLD_ADJACENT flag until this is settled.
 - **P10 — Crucible is counted twice, and ψ stacks harder on the Sky-Scraper than the docs say:** Should the formula stop counting the Crucible twice and stacking ψ heavily on the Sky-Scraper, or stay as in 3.5?
 - **P37 — A measured clean reset still scores COIN, exactly like no measurement:** Should a measured clean reset (NONE or INSTANT) drop a costable-self system below COIN instead of matching unmeasured UNKNOWN?
 - **P38 — One Crucible brick at zero is paid for by the other four:** Should PATIENT require a minimum score on every Crucible brick, not just a total C_adj ≥ 2.5?
