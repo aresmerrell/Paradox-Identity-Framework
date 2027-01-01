@@ -101,6 +101,8 @@ print(r.band, r.pct_v20, r.pct_35)   # PATIENT 59.5 58.5 (approx.)
 
 Run `python3 pif35.py` to score every row of the species table. Run `python3 pif36.py` to score the same rows with the 3.6 patches and compare each band with 3.5.
 
+**Simulations:** the [PIF simulations](simulations/README.md) test PIF against scripts, learners and mimics. They are toy models with reports and scripts, and their findings are recorded in the patch list.
+
 **Known weaknesses and planned fixes:** see [`PIF_3.6_PATCHES.md`](PIF_3.6_PATCHES.md), the running 3.6 patch list (small fixes from PR #3 and PR #4 are in `pif36.py` on `main`; new small fixes go to a draft branch; big ones remain for Jarrod's review).
 
 ---
