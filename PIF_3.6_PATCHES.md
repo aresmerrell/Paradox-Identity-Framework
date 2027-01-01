@@ -133,6 +133,7 @@ Per Grok's review of the patch list (Oct 28 2026), agreed by Athena. Jarrod sets
 | P101 | PIF bands did not separate a display-only grief fake from caring agents | Big | recorded — for Jarrod's review |
 | P102 | Shared marks needed punishment to change behavior | Record only | recorded — for Jarrod's review |
 | P103 | A built-in belief held behavior steady only while random disasters reinforced it | Big | recorded — for Jarrod's review |
+| P104 | The cost ratio does not record whether the system itself or someone else paid the extra cost; if others paid all of it, 21 of 31 rows would change band counting only the system's own cost | Small (decision recorded) | patched on pif-3.6-draft; scoring decision recorded — for Jarrod's review |
 
 ---
 
@@ -1183,6 +1184,15 @@ Both formulas were missing from the relayed message. The following is **Athena's
 - **Size:** Big.
 - **Status:** recorded — for Jarrod's review.
 - **Source:** Athena simulation sim21, Dec 31 2026. [sim21](simulations/sim21_faith.md).
+
+## P104. The cost ratio does not record who paid the extra cost
+- **Problem:** The cost gate reads extra spending as evidence that the system itself pays to keep its continuity. Neither scorer records whether that extra cost fell on the scored system or on someone else. A caregiver can spend time keeping a person safe, an owner can heat or defend an animal's shelter, and an operator's automatic backup or self-healing process can spend compute to preserve an AI. The draft measurement stub accepts serving-side records such as billed tokens and GPU-seconds, which count the resources used without saying who bore the cost. No row of `species_table_v35.json` records who paid. Concrete demo (checked Dec 31 2026 with `pif35.py` and `pif36.py`, the same in both scorers): counting only the system's share of the extra cost, `1 + (1 − f)·(r − 1)`, where f is the share others paid, **f = 0.5 changes 3 of 31** rows: `grok_dog` and `grok_dog_postloss` go PATIENT 39.81% → **COIN** 21.53% (1.5 → 1.25), and `grok_psychopath` goes COIN 27.79% → **EMPTY** 5.55% (1.3 → 1.15); `readme_healthy_human` stays PATIENT (98.00% → 89.09%). **f = 1 changes 21 of 31**: all 11 PATIENT rows and all 10 COIN rows on the costable-self path become EMPTY at 0%. These are hypothetical sensitivity checks; the table does not say who paid in any row.
+- **Why it matters:** An operator can raise a system's cost ratio by running protective processes on its behalf, even if the system does nothing to preserve itself, while every recorded resource measurement is honest. The reverse problem limits any automatic correction: babies, animals, and people who need care often survive by asking others for help. Removing all externally paid cost would erase evidence that those systems actively sought protection, and would treat dependent systems more harshly than independent ones.
+- **Proposed fix:** Optional row key `cost_payer` = `"unstated"` or a mapping `{"external_share": number from 0 to 1, "initiated_by": "self" | "others" | "unstated"}` (`initiated_by` is optional and defaults to `"unstated"`). `pif36.check_cost_payer` adds `COST_PAID_EXTERNALLY` when others paid part of an extra cost, and `COST_PAYER_BAND_SENSITIVE` when counting only the system's own extra cost gives another band. The note says whether the system sought the help. Bad inputs are rejected. Flag only: band and percentage do not change, and no species-table row has the key. Decision for Jarrod: whether externally paid cost should count, and how to credit help that the system itself asked for.
+- **Overlaps:** P3 (free copying or resets), P13 (the draft costable-self test mentions a loss borne only by the operator), P22 (combining inputs from different systems), P51 (which resource), P56 (the experimenter imposes protecting mode), P58 (outsourcing care in the Dog Test), P67 (capacity and forgone output), P68 (one effort protects several targets; here several parties pay, and the question is who pays), P85 (others reward or penalise the system's own behaviour).
+- **Size:** Small (flag only), with the scoring decision recorded.
+- **Status:** patched on pif-3.6-draft. Whether externally paid cost decides the band is recorded — for Jarrod's review.
+- **Source:** Athena's own audit, Dec 31 2026.
 
 ---
 
