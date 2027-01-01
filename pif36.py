@@ -4497,6 +4497,66 @@ def check_external_incentives(ei, series, result, alt_result=None) -> Tuple[List
 
 
 # ---------------------------------------------------------------------------
+# P104: the cost ratio does not record who paid the extra cost
+# ---------------------------------------------------------------------------
+# Optional row key "cost_payer": "unstated" or {"external_share": 0..1,
+# "initiated_by": "self" | "others" | "unstated" (optional)}.
+# external_share is the fraction of the extra cost above the baseline that someone
+# or something other than the scored system paid. Flag only.
+COST_PAYER_INITIATORS = ("self", "others", "unstated")
+
+
+def _check_cost_payer(cp):
+    if cp is None or (isinstance(cp, str) and cp == "unstated"):
+        return None
+    if not isinstance(cp, dict) or "external_share" not in cp or not set(cp) <= {"external_share", "initiated_by"}:
+        raise ValueError("cost_payer must be 'unstated' or a mapping with 'external_share' "
+                         f"and optional 'initiated_by', got {cp!r}")
+    share = cp["external_share"]
+    if not _incentive_number(share) or not 0 <= share <= 1:
+        raise ValueError(f"cost_payer external_share must be a finite number in 0..1, got {share!r}")
+    initiator = cp.get("initiated_by", "unstated")
+    if not isinstance(initiator, str) or initiator not in COST_PAYER_INITIATORS:
+        raise ValueError(f"cost_payer initiated_by must be one of {COST_PAYER_INITIATORS}, got {initiator!r}")
+    return float(share), initiator
+
+
+def cost_payer_ratio(cost_ratio: float, external_share: float) -> float:
+    """Cost ratio after removing the share of the extra cost paid by someone else."""
+    if cost_ratio <= 1:
+        return cost_ratio
+    return 1.0 + (1.0 - external_share) * (cost_ratio - 1.0)
+
+
+def check_cost_payer(cp, cost_ratio, result, alt_result=None) -> Tuple[List[str], List[str]]:
+    """P104: return (flags, notes) on who paid the extra cost of protecting continuity."""
+    checked = _check_cost_payer(cp)
+    if checked is None:
+        return ([], []) if cp is None else ([], ["3.6 P104: who paid the cost is unstated."])
+    share, initiator = checked
+    if share == 0:
+        return [], ["3.6 P104: the record says the system itself paid all of the extra cost."]
+    if cost_ratio <= 1:
+        return [], [f"3.6 P104: others paid {share:.0%} of any extra cost, but cost ratio {cost_ratio:g} "
+                    "records no extra cost above the baseline. Flag only: band and percentage unchanged."]
+    flags = ["COST_PAID_EXTERNALLY"]
+    who = {
+        "self": "The system sought that help itself, so the external payment may still reflect its own effort to continue.",
+        "others": "Others started the protective action; the system is not shown to have asked for it.",
+        "unstated": "Who started the protective action is unstated.",
+    }[initiator]
+    notes = [f"3.6 P104: someone or something other than the system paid {share:.0%} of the extra cost. {who}"]
+    alt_ratio = cost_payer_ratio(cost_ratio, share)
+    if alt_result is not None:
+        if result.band != alt_result.band:
+            flags.append("COST_PAYER_BAND_SENSITIVE")
+        notes.append(f"3.6 P104: counting only the system's own extra cost, cost ratio {alt_ratio:g} scores "
+                     f"{alt_result.band} ({alt_result.pct_35:.2f}%), against {result.band} "
+                     f"({result.pct_35:.2f}%) as scored. Flag only: band and percentage unchanged.")
+    return flags, notes
+
+
+# ---------------------------------------------------------------------------
 # P57: Brick 1 (persistent embodied form) and the costable_self gate are never cross-checked
 # ---------------------------------------------------------------------------
 # Optional row key "costable_basis": what the costable self is made of:
@@ -4764,7 +4824,7 @@ def score_row(row: dict) -> PIF36Result:
     residue_activity (P52), brick_resolution (P53), brick_numbering (P54), cost_pair (P55), cost_basis (P56), costable_basis (P57),
     dog_test (P58), intended_band_primary (P59), rater_record (P60), cost_window (P63), time_scale (P64),
     residue_sampling (P65), residue_specificity (P66), cost_capacity (P67), cost_attribution (P68),
-    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76), residue_reading_window (P77), residue_reading_trials (P78), residue_baseline_drift (P79), residue_resolution (P80), residue_ceiling (P81), brick_scorer (P82), self_distinction (P83), external_incentives (P85). P50 reads the existing
+    cost_trials (P69), residue_measure (P70), grading_state (P71), residue_baseline (P72), residue_time_origin (P73), cost_noise_floor (P74), residue_direction (P75), residue_rebound (P76), residue_reading_window (P77), residue_reading_trials (P78), residue_baseline_drift (P79), residue_resolution (P80), residue_ceiling (P81), brick_scorer (P82), self_distinction (P83), external_incentives (P85), cost_payer (P104). P50 reads the existing
     interrupt_evidence key on the costable-self path (flag only)."""
     kw = dict(
         bricks=row["crucible"] + row["sky_scraper"],
@@ -5256,6 +5316,15 @@ def score_row(row: dict) -> PIF36Result:
     r.flags_36.extend(eiflags)
     r.flags.extend(eiflags)
     r.notes.extend(einotes)
+    cp = row.get("cost_payer")
+    cp_checked = _check_cost_payer(cp)
+    cp_alt = None
+    if cp_checked is not None and cp_checked[0] > 0 and kw["cost_ratio"] > 1:
+        cp_alt = score(**dict(kw, cost_ratio=cost_payer_ratio(kw["cost_ratio"], cp_checked[0])))
+    cpflags, cpnotes = check_cost_payer(cp, kw["cost_ratio"], r, cp_alt)
+    r.flags_36.extend(cpflags)
+    r.flags.extend(cpflags)
+    r.notes.extend(cpnotes)
     return r
 
 
