@@ -1,6 +1,6 @@
 # PIF simulations
 
-Toy simulations run by Athena on Dec 30, 2026, to probe where PIF 3.5 and the PIF 3.6 draft can be fooled, and which tests separate agents that behave as if they care from scripts. Each simulation has a script and a plain-language report with the numbers. The findings are recorded in [`PIF_3.6_PATCHES.md`](../PIF_3.6_PATCHES.md) (P84 and P88 onward).
+Toy simulations run by Athena on Dec 30 and 31, 2026, to probe where PIF 3.5 and the PIF 3.6 draft can be fooled, and which tests separate agents that behave as if they care from scripts. Each simulation has a script and a plain-language report with the numbers. The findings are recorded in [`PIF_3.6_PATCHES.md`](../PIF_3.6_PATCHES.md) (P84 and P88 onward).
 
 **These are toy models, and several of the behaviors they show were built in by design.** For example, the learners in sim02 and sim03 were written to build history or to reinforce early preferences, the bonding rules in sim05 to sim07 were added by hand, the belief agents in sim04 were given their priors, and the answering rules for the interrogation tests were assigned by the experimenter. Where a result follows from how an agent was written, the report says so. None of these simulations measures consciousness, identity, or a felt bond. They test scoring rules and behavioral tests on small programs.
 
@@ -23,6 +23,12 @@ Toy simulations run by Athena on Dec 30, 2026, to probe where PIF 3.5 and the PI
 | 13 | One binary signal in the kingdoms: signals became cheap talk, costly signals faded, and no kingdom collapsed (P96). | [`sim13_signal.py`](sim13_signal.py), [report](sim13_signal.md) |
 | 14 | Migration between kingdoms: late movement was mostly undirected; a scripted agent that follows whoever it lived with passes the full target-specific check (P97). | [`sim14_migration.py`](sim14_migration.py), [report](sim14_migration.md) |
 | 15 | Competing self-interest and bond drives: history and chosen-versus-co-resident tests separate dual agents from controls, while the target-specific check retains proximity-followers and drops almost all dual agents (P98). | [`sim15_duality.py`](sim15_duality.py), [report](sim15_duality.md) |
+| 16 | Dual agents in kingdoms: the history effect reversed, and the P98 gate did not separate dual agents from controls (P99). | [`sim16_dual_kingdoms.py`](sim16_dual_kingdoms.py), [report](sim16_dual_kingdoms.md) |
+| 17 | Kings, lords and war: hierarchy allowed declared wars, many of which were one-sided late in the run (P99). | [`sim17_kings_war.py`](sim17_kings_war.py), [report](sim17_kings_war.md), [summary chart](sim17_kings_war_summary.png), [timeline chart](sim17_kings_war_timeline.png) |
+| 18 | Removing PIF bricks: the caring signature depended mainly on a few bricks; bricks 3, 5 and 7 were not modeled (P100). | [`sim18_brick_ablation.py`](sim18_brick_ablation.py), [report](sim18_brick_ablation.md), [design](sim18_brick_map.md), [human literature review](human_brick_knockouts.md), [chart](sim18_brick_ablation.png) |
+| 19 | Functional emotion states: anticipation arose mainly without these states, and PIF bands did not separate a display-only grief fake (P101). | [`sim19_emotion.py`](sim19_emotion.py), [report](sim19_emotion.md), [chart](sim19_emotion.png) |
+| 20 | Emergent norms: teaching made initially meaningless marks shared, and punishment was needed for them to change behavior (P102). | [`sim20_norms.py`](sim20_norms.py), [report](sim20_norms.md), [chart](sim20_norms.png) |
+| 21 | Faith versus no faith: a given written rule and an unseen watcher kept behavior steady only while random disasters reinforced belief (P103). | [`sim21_faith.py`](sim21_faith.py), [report](sim21_faith.md), [chart](sim21_faith.png) |
 
 ## How to run
 
@@ -32,7 +38,7 @@ From the repository root, with Python 3 and NumPy installed (`pip install numpy`
 python3 simulations/sim02_twin_drift.py
 ```
 
-Each script imports `pif35` and `pif36` from the repository root and writes its raw output to `simulations/output/`, which is gitignored. The large raw output files are not kept in the repository. Later simulations import earlier ones, so keep all the scripts together in this folder.
+Sim01 to sim19 import `pif35` and `pif36` from the repository root, directly or through another simulation; sim20 and sim21 are standalone. Each script writes its raw output to `simulations/output/`, which is gitignored. The large raw output files are not kept in the repository. Later simulations import earlier ones, so keep all the scripts together in this folder.
 
 Approximate run times on a machine with 8 cores: sim02 about 1 minute, sim03 about 1 minute, sim04 under 1 minute, sim05 about 1 minute, sim06 under 1 minute, sim07 about 2 minutes, sim08 about 12 minutes, sim09 under 1 minute, sim10 under 1 minute, sim11 about 2 minutes, sim12 about 5 minutes, sim13 about 2 minutes, sim14 about 4 minutes, sim15 under 1 minute.
 
@@ -42,3 +48,6 @@ Notes on changes made for the repository:
 - sim07 reads the sim06 swap and twin results from `simulations/output/sim06_output.json` if sim06 has been run, and otherwise recomputes them.
 - sim09: the sandbox copy of the script multiplied the evolved care by 0.08 when mapping it to a PIF cost, which does not reproduce the saved sim09 output or the report's PIF bands. The factor was removed here, which reproduces the saved output apart from tiny floating-point differences.
 - sim14: optional smoke-test output also goes to `simulations/output/`. The original sandbox output had an extra supplementary summary calculated afterward from the same runs; a normal run writes the settings, summary and runs.
+- sim16 to sim21: raw output goes to `simulations/output/`. The saved charts are from the original runs and were generated separately; rerunning these scripts does not regenerate them.
+- sim16 loads the exact draft PR #7 scorer from commit `d7dbbb2`, using local Git history or, if that commit is unavailable, downloading it from GitHub. Set `PIF_PR7_SCORER` to a local `pif36.py` to use another copy.
+- sim18's optional `--resume-baseline` reads `simulations/output/sim18_pilot.json`; a normal run does not need that file. The original saved sim18 output also contains a correction note and a list of untested bricks that were added after the run.
