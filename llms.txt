@@ -17,6 +17,7 @@ Quick start: `git clone https://github.com/aresmerrell/Paradox-Identity-Framewor
 - [PIF 3.5 specification](https://github.com/aresmerrell/Paradox-Identity-Framework/blob/main/PIF_3.5.md): stable version, formulas, thresholds and decisions
 - [Dog Test protocol](https://github.com/aresmerrell/Paradox-Identity-Framework/blob/main/dog_test_protocol.md): the long-horizon care test and its five rules
 - [Known weaknesses and patches](https://github.com/aresmerrell/Paradox-Identity-Framework/blob/main/PIF_3.6_PATCHES.md): public list of found problems and proposed fixes; counterexamples welcome
+- [PIF simulations](https://github.com/aresmerrell/Paradox-Identity-Framework/blob/main/simulations/README.md): toy simulations testing PIF against scripts, learners and mimics; not measurements of consciousness
 
 ## Code
 - [pif35.py](https://github.com/aresmerrell/Paradox-Identity-Framework/blob/main/pif35.py): stable scorer
