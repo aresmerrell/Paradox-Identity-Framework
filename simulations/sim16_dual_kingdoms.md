@@ -2,6 +2,8 @@
 
 Run from the repository root with `python3 simulations/sim16_dual_kingdoms.py`. Raw results go to `simulations/output/sim16_dual_kingdoms_output.json`. The script loads the [exact draft PR #7 scorer](https://github.com/aresmerrell/Paradox-Identity-Framework/blob/d7dbbb2fa8e609e2ae353cdf4c8f1ae0def5ba7e/pif36.py) used in this run.
 
+> **Correction (Dec 31, 2026):** The reversal described below occurred on the original four seeds, but it was not stable across seeds. On four new seeds, unchanged sim16 went the other way: dual agents helped the shared-history partner 45.5% of the time and a stranger 39.4%. Across all eight seeds, four went in each direction. The original record below is unchanged. See the follow-ups on [neighbor payoffs](sim16_neighbor_payoff.md) and [reciprocation and additional seeds](sim16_selective_return.md), and the corrected [P99](../PIF_3.6_PATCHES.md#p99-the-history-effect-in-kingdoms-was-unstable-across-seeds-and-the-p98-gate-did-not-separate-dual-agents-from-controls).
+
 ## Short answer
 
 The sim15 result did not hold up in the kingdom world. Dual agents evolved in sim14 condition B_medium (police, revolt, and migration at medium cost) did not show the sim15 history signature. In the controlled probes, they helped the shared-history partner less often (29.1%) than a stranger (46.0%) or a mere co-resident (39.8%). They also chose the co-resident slightly more often than the shared-history neighbor (18.3% vs 13.7%). Only one of four seeds showed a positive history effect.

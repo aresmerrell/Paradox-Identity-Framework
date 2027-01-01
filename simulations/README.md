@@ -23,7 +23,9 @@ Toy simulations run by Athena on Dec 30 and 31, 2026, to probe where PIF 3.5 and
 | 13 | One binary signal in the kingdoms: signals became cheap talk, costly signals faded, and no kingdom collapsed (P96). | [`sim13_signal.py`](sim13_signal.py), [report](sim13_signal.md) |
 | 14 | Migration between kingdoms: late movement was mostly undirected; a scripted agent that follows whoever it lived with passes the full target-specific check (P97). | [`sim14_migration.py`](sim14_migration.py), [report](sim14_migration.md) |
 | 15 | Competing self-interest and bond drives: history and chosen-versus-co-resident tests separate dual agents from controls, while the target-specific check retains proximity-followers and drops almost all dual agents (P98). | [`sim15_duality.py`](sim15_duality.py), [report](sim15_duality.md) |
-| 16 | Dual agents in kingdoms: the history effect reversed, and the P98 gate did not separate dual agents from controls (P99). | [`sim16_dual_kingdoms.py`](sim16_dual_kingdoms.py), [report](sim16_dual_kingdoms.md) |
+| 16 | Dual agents in kingdoms: the history effect reversed on the original four seeds, but later seeds showed that reversal was not stable; the P98 gate did not separate dual agents from controls (P99). | [`sim16_dual_kingdoms.py`](sim16_dual_kingdoms.py), [report](sim16_dual_kingdoms.md) |
+| 16 follow-up | Making neighbor help beneficial increased helping, but did not reliably make dual agents prefer partners with shared history (P99). | [`sim16_neighbor_payoff.py`](sim16_neighbor_payoff.py), [`sim16_neighbor_payoff_analyze.py`](sim16_neighbor_payoff_analyze.py), [report](sim16_neighbor_payoff.md) |
+| 16 follow-up | Larger returns from reciprocation increased preference for shared history, and new seeds showed that the original sim16 reversal was not stable (P99). | [`sim16_selective_return.py`](sim16_selective_return.py), [`sim16_selective_return_analyze.py`](sim16_selective_return_analyze.py), [report](sim16_selective_return.md) |
 | 17 | Kings, lords and war: hierarchy allowed declared wars, many of which were one-sided late in the run (P99). | [`sim17_kings_war.py`](sim17_kings_war.py), [report](sim17_kings_war.md), [summary chart](sim17_kings_war_summary.png), [timeline chart](sim17_kings_war_timeline.png) |
 | 18 | Removing PIF bricks: the caring signature depended mainly on a few bricks; bricks 3, 5 and 7 were not modeled (P100). | [`sim18_brick_ablation.py`](sim18_brick_ablation.py), [report](sim18_brick_ablation.md), [design](sim18_brick_map.md), [human literature review](human_brick_knockouts.md), [chart](sim18_brick_ablation.png) |
 | 19 | Functional emotion states: anticipation arose mainly without these states, and PIF bands did not separate a display-only grief fake (P101). | [`sim19_emotion.py`](sim19_emotion.py), [report](sim19_emotion.md), [chart](sim19_emotion.png) |
@@ -42,6 +44,16 @@ Sim01 to sim19 import `pif35` and `pif36` from the repository root, directly or 
 
 Approximate run times on a machine with 8 cores: sim02 about 1 minute, sim03 about 1 minute, sim04 under 1 minute, sim05 about 1 minute, sim06 under 1 minute, sim07 about 2 minutes, sim08 about 12 minutes, sim09 under 1 minute, sim10 under 1 minute, sim11 about 2 minutes, sim12 about 5 minutes, sim13 about 2 minutes, sim14 about 4 minutes, sim15 under 1 minute.
 
+The two sim16 follow-ups run in this order (see their reports for details):
+
+```bash
+python3 simulations/sim16_neighbor_payoff.py
+python3 simulations/sim16_neighbor_payoff_analyze.py
+python3 simulations/sim16_selective_return.py
+python3 simulations/sim16_selective_return.py --replicate
+python3 simulations/sim16_selective_return_analyze.py
+```
+
 Notes on changes made for the repository:
 - Absolute sandbox paths were replaced with paths relative to the script, and raw output now goes to `simulations/output/`.
 - sim04 checks its recomputed values against the saved sim01, sim02, and sim03 outputs when those files are present, and skips that check when they are not.
@@ -51,3 +63,4 @@ Notes on changes made for the repository:
 - sim16 to sim21: raw output goes to `simulations/output/`. The saved charts are from the original runs and were generated separately; rerunning these scripts does not regenerate them.
 - sim16 loads the exact draft PR #7 scorer from commit `d7dbbb2`, using local Git history or, if that commit is unavailable, downloading it from GitHub. Set `PIF_PR7_SCORER` to a local `pif36.py` to use another copy.
 - sim18's optional `--resume-baseline` reads `simulations/output/sim18_pilot.json`; a normal run does not need that file. The original saved sim18 output also contains a correction note and a list of untested bricks that were added after the run.
+- sim16 follow-ups (`sim16_neighbor_payoff` and `sim16_selective_return`): share one simulation script and write to `simulations/output/sim16_neighbor_payoff/` and `simulations/output/sim16_selective_return/`. They reuse sim16's loader for the draft PR #7 scorer pinned to `d7dbbb2`, and also check the hash of any `PIF_PR7_SCORER` copy against that version. The second follow-up reuses the baseline seeds 0–3 from the first.
