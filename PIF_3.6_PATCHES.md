@@ -3,7 +3,7 @@
 This is the consolidated list of known weaknesses and fixes for PIF 3.6 (entries **P1–P104**, triaged Dec 31, 2026). Every original entry is preserved verbatim in [`docs/PIF_3.6_PATCHES_ARCHIVE.md`](docs/PIF_3.6_PATCHES_ARCHIVE.md) and in git history.
 
 - **PIF 3.5 stays stable** (`pif35.py` and `v2.0-layered-model` are unchanged).
-- **Draft scorer cleanup:** on branch `pif-3.6-draft` ([PR #6](https://github.com/aresmerrell/Paradox-Identity-Framework/pull/6)), `pif36.py` is pruned to keep only the **25 valid** entries (with **P1+P35**, **P14**, and **P23+P34** promoted so they actually affect scoring) and remove flag-only bloat from duplicates, retired items, and record-only notes.
+- **Draft scorer cleanup:** merged to `main` on Jan 1, 2027 via [PR #6](https://github.com/aresmerrell/Paradox-Identity-Framework/pull/6) (approved by Jarrod); `pif36.py` is pruned to keep only the **25 valid** entries (with **P1+P35**, **P14**, and **P23+P34** promoted so they actually affect scoring) and remove flag-only bloat from duplicates, retired items, and record-only notes.
 - **PR #7 (target-specific gate)** remains on hold because **P99** showed the kingdom history effect was unstable across seeds.
 
 ## Triage counts (P1–P104)
@@ -21,7 +21,7 @@ This is the consolidated list of known weaknesses and fixes for PIF 3.6 (entries
 
 | ID | One-line summary | Category | Status |
 |---|---|---|---|
-| **P1** | Residue can be faked by software | VALID | active on main; P35 no-body COIN block promoted on pif-3.6-draft |
+| **P1** | Residue can be faked by software | VALID | active on main; P35 no-body COIN block promoted (live on main via PR #6) |
 | **P2** | Brick grading is subjective; raters drift; bricks overlap | VALID | active in pif36.py |
 | **P3** | Free copying / free resets dodge the cost gate | VALID | active in pif36.py |
 | **P4** | Scores are static snapshots, not a live process | RECORD-ONLY | record-only |
@@ -34,78 +34,78 @@ This is the consolidated list of known weaknesses and fixes for PIF 3.6 (entries
 | **P11** | The table grants humans what AIs must prove (Paradox Test symmetry) | VALID | active in pif36.py |
 | **P12** | Self-consistency is not validation: every row is provisional | VALID | active in pif36.py |
 | **P13** | The yes/no inputs carry the most weight but have no test | RECORD-ONLY | record-only |
-| **P14** | "COIN is time-limited" is never enforced | VALID | flag on main; overdue COIN -> EMPTY promoted on pif-3.6-draft |
+| **P14** | "COIN is time-limited" is never enforced | VALID | flag on main; overdue COIN -> EMPTY promoted (live on main via PR #6) |
 | **P15** | Bad inputs are accepted silently | VALID | active in pif36.py |
 | **P16** | The contradiction flag ignores COIN, and no-body COIN always shows 0% | VALID | active in pif36.py |
 | **P17** | No outside-observer way to measure cost ratio or residue for a cloud AI | RECORD-ONLY | record-only |
 | **P18** | Open constants are bare numbers | VALID | active in pif36.py |
-| **P19** | One decay constant can't describe fast-drop + slow-residual recovery | RECORD-ONLY | record-only; flag-only code pruned on pif-3.6-draft |
+| **P19** | One decay constant can't describe fast-drop + slow-residual recovery | RECORD-ONLY | record-only; flag-only code pruned (PR #6) |
 | **P20** | Table doesn't separate consistency-check rows from real-world anchors | VALID | active in pif36.py |
 | **P21** | Half-life (how long the mark lasts) is nearly invisible in results | VALID | active in pif36.py |
-| **P22** | Nothing ties the inputs to one system | RECORD-ONLY | record-only; flag-only code pruned on pif-3.6-draft |
-| **P23** | Residue is never compared with the system's own noise | VALID | flag on main; <3x noise gate promoted on pif-3.6-draft |
+| **P22** | Nothing ties the inputs to one system | RECORD-ONLY | record-only; flag-only code pruned (PR #6) |
+| **P23** | Residue is never compared with the system's own noise | VALID | flag on main; <3x noise gate promoted (live on main via PR #6) |
 | **P24** | Repeated timestamps let a two-point residue series pass | VALID | active in pif36.py |
 | **P25** | Δ₀ can be projected above every reading actually taken | VALID | active in pif36.py |
-| **P26** | A mark that builds up before it fades is understated, or called "scripted" | RECORD-ONLY | record-only; flag-only code pruned on pif-3.6-draft |
+| **P26** | A mark that builds up before it fades is understated, or called "scripted" | RECORD-ONLY | record-only; flag-only code pruned (PR #6) |
 | **P27** | Readings bunched together act like one reading | VALID | active in pif36.py |
-| **P28** | The best of several runs can be reported as the result | RECORD-ONLY | record-only; flag-only code pruned on pif-3.6-draft |
+| **P28** | The best of several runs can be reported as the result | RECORD-ONLY | record-only; flag-only code pruned (PR #6) |
 | **P29** | Residue times are bare "hours" with no unit or clock check | VALID | active in pif36.py |
 | **P30** | Rule 4's "detectable at 48 h" is fitted, not observed | VALID | active in pif36.py |
 | **P31** | A drift the control run shares is counted as residue | VALID | active in pif36.py |
 | **P32** | The interrupt / post-loss label is self-declared and moves the band either way | VALID | active in pif36.py |
 | **P33** | A faded tail of near-zero readings makes a non-decay pass the R² check | VALID | active in pif36.py |
-| **P34** | Rule 4's 48 h reading is checked against a fixed floor, not the system's own noise | DUPLICATE | merged into P23; flag-only code pruned on pif-3.6-draft |
-| **P35** | Self-reported residue alone lifts a no-body system from EMPTY to COIN | DUPLICATE | merged into P1; flag-only code pruned on pif-3.6-draft |
-| **P36** | A perfectly flat control run passes P31 by construction | DUPLICATE | merged into P31; flag-only code pruned on pif-3.6-draft |
+| **P34** | Rule 4's 48 h reading is checked against a fixed floor, not the system's own noise | DUPLICATE | merged into P23; flag-only code pruned (PR #6) |
+| **P35** | Self-reported residue alone lifts a no-body system from EMPTY to COIN | DUPLICATE | merged into P1; flag-only code pruned (PR #6) |
+| **P36** | A perfectly flat control run passes P31 by construction | DUPLICATE | merged into P31; flag-only code pruned (PR #6) |
 | **P37** | A measured clean reset still scores COIN, exactly like no measurement | NEEDS DECISION | needs Jarrod's decision |
 | **P38** | One Crucible brick at zero is paid for by the other four | NEEDS DECISION | needs Jarrod's decision |
 | **P39** | A system with no costable self reaches COIN with every brick at 0 | NEEDS DECISION | needs Jarrod's decision |
-| **P40** | Most of the decay can happen between two readings, with nothing measured in that gap | DUPLICATE | merged into P27; flag-only code pruned on pif-3.6-draft |
-| **P41** | The interrupt dose is never recorded, so it can be stepped up until the mark is big enough | DUPLICATE | merged into P17; flag-only code pruned on pif-3.6-draft |
-| **P42** | Residue can be put on the 0–1 scale by its own peak, which lifts COIN rows to PATIENT | DUPLICATE | merged into P17; flag-only code pruned on pif-3.6-draft |
-| **P43** | Leftover from an earlier interrupt adds to the next one, and the fit cannot see it | DUPLICATE | merged into P17; flag-only code pruned on pif-3.6-draft |
-| **P44** | A non-linear transform of the residue readings lifts Δ₀, and the fit cannot see it | DUPLICATE | merged into P17; flag-only code pruned on pif-3.6-draft |
+| **P40** | Most of the decay can happen between two readings, with nothing measured in that gap | DUPLICATE | merged into P27; flag-only code pruned (PR #6) |
+| **P41** | The interrupt dose is never recorded, so it can be stepped up until the mark is big enough | DUPLICATE | merged into P17; flag-only code pruned (PR #6) |
+| **P42** | Residue can be put on the 0–1 scale by its own peak, which lifts COIN rows to PATIENT | DUPLICATE | merged into P17; flag-only code pruned (PR #6) |
+| **P43** | Leftover from an earlier interrupt adds to the next one, and the fit cannot see it | DUPLICATE | merged into P17; flag-only code pruned (PR #6) |
+| **P44** | A non-linear transform of the residue readings lifts Δ₀, and the fit cannot see it | DUPLICATE | merged into P17; flag-only code pruned (PR #6) |
 | **P45** | Dropping continuity to protect someone else is scored exactly like not caring | NEEDS DECISION | needs Jarrod's decision |
-| **P46** | A row can be a group summary, and the summary can band differently from its members | RECORD-ONLY | record-only; flag-only code pruned on pif-3.6-draft |
-| **P47** | Brick 20 tests self-recognition only by sight, so a system that mainly uses another sense scores low for its sense, not its self | RECORD-ONLY | record-only; flag-only code pruned on pif-3.6-draft |
-| **P48** | One reading can decide the band, and the fit never says so | SUPERSEDED/OBSOLETE | retired (covered by P7); pruned on pif-3.6-draft |
-| **P49** | Readings taken while the interrupt is still on are counted as residue | DUPLICATE | merged into P8; flag-only code pruned on pif-3.6-draft |
-| **P50** | Independent interrupt evidence is required without a body, but never read with one | DUPLICATE | merged into P13; flag-only code pruned on pif-3.6-draft |
-| **P51** | The cost ratio can be read off whichever resource makes the system look most invested | DUPLICATE | merged into P17; flag-only code pruned on pif-3.6-draft |
-| **P52** | Residue that fades with use is fitted against the clock, and the experimenter sets the pace | DUPLICATE | merged into P29; flag-only code pruned on pif-3.6-draft |
-| **P53** | Bricks have no declared grading resolution, and the decimals can decide the band | DUPLICATE | merged into P2; flag-only code pruned on pif-3.6-draft |
-| **P54** | The bricks are an unlabelled list, and the obsolete v1.x numbering is scored without error | DUPLICATE | merged into P2; flag-only code pruned on pif-3.6-draft |
-| **P55** | The cost ratio is stored without its two costs, so nothing shows which way up it was taken | DUPLICATE | merged into P17; flag-only code pruned on pif-3.6-draft |
-| **P56** | A non-protector's cost ratio has no observed numerator, yet it decides EMPTY vs COIN | DUPLICATE | merged into P18; flag-only code pruned on pif-3.6-draft |
-| **P57** | Brick 1 (persistent embodied form) and the costable-self gate are never cross-checked | RECORD-ONLY | record-only; flag-only code pruned on pif-3.6-draft |
-| **P58** | Only Dog Test Rule 4 is checked; Rules 1, 2, 3, 5 and the care period are never recorded | RECORD-ONLY | record-only; flag-only code pruned on pif-3.6-draft |
-| **P59** | A two-band intended label cannot fail the self-check on the measurement that decides between its bands | RECORD-ONLY | record-only; flag-only code pruned on pif-3.6-draft |
-| **P60** | The two-rater check misses rater drift: a uniform offset, a wide percentage gap, and who rater B was | DUPLICATE | merged into P2; flag-only code pruned on pif-3.6-draft |
-| **P61** | The TS ≥ 0.5 PATIENT gate never binds on its own; the real PATIENT cost line moves with the Crucible and is never reported | RECORD-ONLY | record-only; flag-only code pruned on pif-3.6-draft |
+| **P46** | A row can be a group summary, and the summary can band differently from its members | RECORD-ONLY | record-only; flag-only code pruned (PR #6) |
+| **P47** | Brick 20 tests self-recognition only by sight, so a system that mainly uses another sense scores low for its sense, not its self | RECORD-ONLY | record-only; flag-only code pruned (PR #6) |
+| **P48** | One reading can decide the band, and the fit never says so | SUPERSEDED/OBSOLETE | retired (covered by P7); pruned (PR #6) |
+| **P49** | Readings taken while the interrupt is still on are counted as residue | DUPLICATE | merged into P8; flag-only code pruned (PR #6) |
+| **P50** | Independent interrupt evidence is required without a body, but never read with one | DUPLICATE | merged into P13; flag-only code pruned (PR #6) |
+| **P51** | The cost ratio can be read off whichever resource makes the system look most invested | DUPLICATE | merged into P17; flag-only code pruned (PR #6) |
+| **P52** | Residue that fades with use is fitted against the clock, and the experimenter sets the pace | DUPLICATE | merged into P29; flag-only code pruned (PR #6) |
+| **P53** | Bricks have no declared grading resolution, and the decimals can decide the band | DUPLICATE | merged into P2; flag-only code pruned (PR #6) |
+| **P54** | The bricks are an unlabelled list, and the obsolete v1.x numbering is scored without error | DUPLICATE | merged into P2; flag-only code pruned (PR #6) |
+| **P55** | The cost ratio is stored without its two costs, so nothing shows which way up it was taken | DUPLICATE | merged into P17; flag-only code pruned (PR #6) |
+| **P56** | A non-protector's cost ratio has no observed numerator, yet it decides EMPTY vs COIN | DUPLICATE | merged into P18; flag-only code pruned (PR #6) |
+| **P57** | Brick 1 (persistent embodied form) and the costable-self gate are never cross-checked | RECORD-ONLY | record-only; flag-only code pruned (PR #6) |
+| **P58** | Only Dog Test Rule 4 is checked; Rules 1, 2, 3, 5 and the care period are never recorded | RECORD-ONLY | record-only; flag-only code pruned (PR #6) |
+| **P59** | A two-band intended label cannot fail the self-check on the measurement that decides between its bands | RECORD-ONLY | record-only; flag-only code pruned (PR #6) |
+| **P60** | The two-rater check misses rater drift: a uniform offset, a wide percentage gap, and who rater B was | DUPLICATE | merged into P2; flag-only code pruned (PR #6) |
+| **P61** | The TS ≥ 0.5 PATIENT gate never binds on its own; the real PATIENT cost line moves with the Crucible and is never reported | RECORD-ONLY | record-only; flag-only code pruned (PR #6) |
 | **P62** | The yes/no inputs accept any value: the text "false" is read as yes | VALID | active in pif36.py |
-| **P63** | The cost ratio has no stated accounting window, so the same extra cost can be diluted toward "free" or concentrated toward full credit | DUPLICATE | merged into P17; flag-only code pruned on pif-3.6-draft |
+| **P63** | The cost ratio has no stated accounting window, so the same extra cost can be diluted toward "free" or concentrated toward full credit | DUPLICATE | merged into P17; flag-only code pruned (PR #6) |
 | **P64** | The residue time limits are fixed clock hours for every species, so a system that lives faster or slower than a dog is judged on the dog's clock | NEEDS DECISION | needs Jarrod's decision |
-| **P65** | Taking a residue reading can itself refresh or erase the mark, so the sampling schedule sets the half-life | DUPLICATE | merged into P17; flag-only code pruned on pif-3.6-draft |
-| **P66** | Residue is never checked for target specificity, so generic disruption scores as a mark | DUPLICATE | merged into P90; flag-only code pruned on pif-3.6-draft |
-| **P67** | The cost ratio counts extra spending, not what was given up, so a system near its limit cannot show cost and an idle one shows it for free | DUPLICATE | merged into P17; flag-only code pruned on pif-3.6-draft |
-| **P68** | One extra cost that protects several things at once is credited in full to the system's own continuity | DUPLICATE | merged into P17; flag-only code pruned on pif-3.6-draft |
-| **P69** | The threat behind the cost ratio is staged and repeated, and a system that learns it is harmless reads as free | DUPLICATE | merged into P17; flag-only code pruned on pif-3.6-draft |
-| **P70** | The residue series can be read off whichever measure shows the biggest mark | DUPLICATE | merged into P17; flag-only code pruned on pif-3.6-draft |
-| **P71** | Brick grades depend on the state the system was in when it was graded, and 3.5 never records that state | DUPLICATE | merged into P2; flag-only code pruned on pif-3.6-draft |
-| **P72** | Residue readings are measured from a baseline level, and 3.5 never records what that baseline was | DUPLICATE | merged into P17; flag-only code pruned on pif-3.6-draft |
-| **P73** | Residue times are counted from a zero that 3.5 assumes is the event, and nothing records where the clock was started | DUPLICATE | merged into P8; flag-only code pruned on pif-3.6-draft |
-| **P74** | The cost ratio is never compared with the system's own normal cost variation | DUPLICATE | merged into P23; flag-only code pruned on pif-3.6-draft |
-| **P75** | A residue reading can move the other way, and 3.5 records that as no mark | DUPLICATE | merged into P15; flag-only code pruned on pif-3.6-draft |
-| **P76** | A late rebound past the baseline is clipped to a clean return to normal, and the fitted shape changes | DUPLICATE | merged into P17; flag-only code pruned on pif-3.6-draft |
-| **P77** | A residue reading can be an average over a stretch of time, not the mark at one instant | DUPLICATE | merged into P17; flag-only code pruned on pif-3.6-draft |
-| **P78** | A residue reading can be one probe trial or several trials at the same time combined, and 3.5 never records which | DUPLICATE | merged into P28; flag-only code pruned on pif-3.6-draft |
-| **P79** | The baseline a residue reading is measured from can move during the run, and 3.5 treats it as fixed | DUPLICATE | merged into P31; flag-only code pruned on pif-3.6-draft |
-| **P80** | Residue readings have no declared measurement resolution, and the steps of the measure can decide the band | DUPLICATE | merged into P17; flag-only code pruned on pif-3.6-draft |
-| **P81** | A residue measure can hit its ceiling, and 3.5 never records whether a reading was capped | DUPLICATE | merged into P17; flag-only code pruned on pif-3.6-draft |
-| **P82** | The README's AI Self-Scoring Rule is not recorded or checked for the bricks | RECORD-ONLY | record-only; flag-only code pruned on pif-3.6-draft |
+| **P65** | Taking a residue reading can itself refresh or erase the mark, so the sampling schedule sets the half-life | DUPLICATE | merged into P17; flag-only code pruned (PR #6) |
+| **P66** | Residue is never checked for target specificity, so generic disruption scores as a mark | DUPLICATE | merged into P90; flag-only code pruned (PR #6) |
+| **P67** | The cost ratio counts extra spending, not what was given up, so a system near its limit cannot show cost and an idle one shows it for free | DUPLICATE | merged into P17; flag-only code pruned (PR #6) |
+| **P68** | One extra cost that protects several things at once is credited in full to the system's own continuity | DUPLICATE | merged into P17; flag-only code pruned (PR #6) |
+| **P69** | The threat behind the cost ratio is staged and repeated, and a system that learns it is harmless reads as free | DUPLICATE | merged into P17; flag-only code pruned (PR #6) |
+| **P70** | The residue series can be read off whichever measure shows the biggest mark | DUPLICATE | merged into P17; flag-only code pruned (PR #6) |
+| **P71** | Brick grades depend on the state the system was in when it was graded, and 3.5 never records that state | DUPLICATE | merged into P2; flag-only code pruned (PR #6) |
+| **P72** | Residue readings are measured from a baseline level, and 3.5 never records what that baseline was | DUPLICATE | merged into P17; flag-only code pruned (PR #6) |
+| **P73** | Residue times are counted from a zero that 3.5 assumes is the event, and nothing records where the clock was started | DUPLICATE | merged into P8; flag-only code pruned (PR #6) |
+| **P74** | The cost ratio is never compared with the system's own normal cost variation | DUPLICATE | merged into P23; flag-only code pruned (PR #6) |
+| **P75** | A residue reading can move the other way, and 3.5 records that as no mark | DUPLICATE | merged into P15; flag-only code pruned (PR #6) |
+| **P76** | A late rebound past the baseline is clipped to a clean return to normal, and the fitted shape changes | DUPLICATE | merged into P17; flag-only code pruned (PR #6) |
+| **P77** | A residue reading can be an average over a stretch of time, not the mark at one instant | DUPLICATE | merged into P17; flag-only code pruned (PR #6) |
+| **P78** | A residue reading can be one probe trial or several trials at the same time combined, and 3.5 never records which | DUPLICATE | merged into P28; flag-only code pruned (PR #6) |
+| **P79** | The baseline a residue reading is measured from can move during the run, and 3.5 treats it as fixed | DUPLICATE | merged into P31; flag-only code pruned (PR #6) |
+| **P80** | Residue readings have no declared measurement resolution, and the steps of the measure can decide the band | DUPLICATE | merged into P17; flag-only code pruned (PR #6) |
+| **P81** | A residue measure can hit its ceiling, and 3.5 never records whether a reading was capped | DUPLICATE | merged into P17; flag-only code pruned (PR #6) |
+| **P82** | The README's AI Self-Scoring Rule is not recorded or checked for the bricks | RECORD-ONLY | record-only; flag-only code pruned (PR #6) |
 | **P83** | The README's Paradox Rule (self-distinction) is not recorded or checked | NEEDS DECISION | needs Jarrod's decision |
 | **P84** | A scripted controller reaches PATIENT by spending wasted energy | RECORD-ONLY | record-only |
-| **P85** | External rewards or penalties can produce or hide the behaviour PIF scores | DUPLICATE | merged into P17; flag-only code pruned on pif-3.6-draft |
+| **P85** | External rewards or penalties can produce or hide the behaviour PIF scores | DUPLICATE | merged into P17; flag-only code pruned (PR #6) |
 | **P86** | PIF does not directly test a moral compass toward strangers | RECORD-ONLY | record-only |
 | **P87** | Behavior when the system knows it is watched is never compared with unwatched behavior | NEEDS DECISION | needs Jarrod's decision |
 | **P88** | Twin copies, separate interrogation, and newborn lock-in do not separate history-built agents from good mimics | RECORD-ONLY | approved by Jarrod on 2026-12-30; record-only (no scorer change) |
@@ -121,10 +121,10 @@ This is the consolidated list of known weaknesses and fixes for PIF 3.6 (entries
 | **P98** | The target-specific check rewards rigid consistency and drops history-dependent dual agents | RECORD-ONLY | approved by Jarrod on 2026-12-30; record-only (no scorer change) |
 | **P99** | The history effect in kingdoms was unstable across seeds, and the P98 gate did not separate dual agents from controls | RECORD-ONLY | record-only |
 | **P100** | Removing programmed bricks changed a toy agent's caring signature unevenly | RECORD-ONLY | record-only |
-| **P101** | PIF bands did not separate a display-only grief fake from caring agents | DUPLICATE | merged into P1; flag-only code pruned on pif-3.6-draft |
+| **P101** | PIF bands did not separate a display-only grief fake from caring agents | DUPLICATE | merged into P1; flag-only code pruned (PR #6) |
 | **P102** | Shared marks needed punishment to change behavior | RECORD-ONLY | record-only |
 | **P103** | A built-in belief held behavior steady only while random disasters reinforced it | RECORD-ONLY | record-only |
-| **P104** | The cost ratio does not record who paid the extra cost | NEEDS DECISION | needs Jarrod's decision (flag-only code pruned on pif-3.6-draft) |
+| **P104** | The cost ratio does not record who paid the extra cost | NEEDS DECISION | needs Jarrod's decision (flag-only code pruned (PR #6)) |
 
 ## Needs Jarrod's decision (10 items)
 

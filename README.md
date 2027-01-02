@@ -103,7 +103,7 @@ Run `python3 pif35.py` to score every row of the species table. Run `python3 pif
 
 **Simulations:** the [PIF simulations](simulations/README.md) test PIF against scripts, learners and mimics. They are toy models with reports and scripts, and their findings are recorded in the patch list.
 
-**Known weaknesses and planned fixes:** see [`PIF_3.6_PATCHES.md`](PIF_3.6_PATCHES.md), the running 3.6 patch list (small fixes from PR #3 and PR #4 are in `pif36.py` on `main`; new small fixes go to a draft branch; big ones remain for Jarrod's review).
+**Known weaknesses and planned fixes:** see [`PIF_3.6_PATCHES.md`](PIF_3.6_PATCHES.md), the running 3.6 patch list (the consolidated 3.6 scorer from PR #3, PR #4 and PR #6 is in `pif36.py` on `main`; new small fixes go to a draft branch; big ones remain for Jarrod's review).
 
 ---
 
